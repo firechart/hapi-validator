@@ -13,6 +13,9 @@ public class FhirEntryLax {
     // The resourceType of that resource, null if it has none
     String resourceType;
 
+    // Whether the resource had a narrative that was taken out
+    boolean narrativeStripped;
+
     // Entry full URL, if any
     String fullUrl;
 

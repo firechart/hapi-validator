@@ -122,14 +122,15 @@ public class FhirValidationController {
             String queryProfile,
             String tx,
             String level,
-            String language)
+            String language,
+            String stripNarrative)
             throws Exception {
         log.debug("FhirValidationController::handleValidate called (resourceType={})", expectedResourceType);
 
         // Admission comes first: an overloaded service must reject the request before it reads the
         // body (up to MAX_REQUEST_BYTES) into memory.
         try (var admission = enginePool.admit()) {
-            return validateAdmitted(request, expectedResourceType, queryProfile, tx, level, language);
+            return validateAdmitted(request, expectedResourceType, queryProfile, tx, level, language, stripNarrative);
         }
     }
 
@@ -139,10 +140,12 @@ public class FhirValidationController {
             String queryProfile,
             String tx,
             String level,
-            String language)
+            String language,
+            String stripNarrative)
             throws Exception {
         var bytes = readLimited(request);
-        var parsed = FhirUtil.parseValidateRequestBody(bytes);
+        var parsed = FhirUtil.parseValidateRequestBody(
+                bytes, flag("strip-narrative", stripNarrative), FhirValidator.stripNarrative(configuration));
 
         if (parsed.resourceBytes == null) {
             // Only reachable when the body was a Parameters resource with no 'resource' part.
@@ -174,9 +177,25 @@ public class FhirValidationController {
         }
         options.mode = parsed.mode;
 
-        var resource = new FhirUtil.PreparedResource(parsed.resourceBytes, parsed.resourceType);
+        var resource =
+                new FhirUtil.PreparedResource(parsed.resourceBytes, parsed.resourceType, parsed.narrativeStripped);
         var result = validator.validateResource(resource, configuration, options);
         return ResponseEntity.ok().contentType(FhirExceptionHandler.FHIR_JSON).body(result.resourceBytes);
+    }
+
+    /// Reads a boolean operation parameter from the query string: {@code true}/{@code 1} or
+    /// {@code false}/{@code 0}, {@code null} if it is absent.
+    ///
+    /// @throws IllegalArgumentException for any other value
+    private static Boolean flag(String name, String value) {
+        if (value == null || value.isBlank()) return null;
+        return switch (value.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "true", "1" -> Boolean.TRUE;
+            case "false", "0" -> Boolean.FALSE;
+            default ->
+                throw new IllegalArgumentException(
+                        "Invalid '" + name + "' parameter: '" + value + "' is not 'true' or 'false'.");
+        };
     }
 
     /// Combines the {@code tx}, {@code level} and {@code language} operation parameters from the
@@ -209,11 +228,12 @@ public class FhirValidationController {
 
     @Operation(
             summary = "Validates a FHIR resource of any type ($validate, system level)",
-            description = "The $validate operation of this service (" + FhirOperations.VALIDATE_URL + ") "
-                    + "invoked at the system level: the resource type is taken from the resource itself. Unlike "
-                    + "the standard $validate, which is defined only at the type and instance level, it needs no "
-                    + "resource type in the URL. The body is either the resource itself or a Parameters resource "
-                    + "with 'resource' (required), 'mode', 'profile', 'tx', 'level' and 'language' parameters.",
+            description =
+                    "The $validate operation of this service (" + FhirOperations.VALIDATE_URL + ") "
+                            + "invoked at the system level: the resource type is taken from the resource itself. Unlike "
+                            + "the standard $validate, which is defined only at the type and instance level, it needs no "
+                            + "resource type in the URL. The body is either the resource itself or a Parameters resource "
+                            + "with 'resource' (required), 'mode', 'profile', 'tx', 'level', 'language' and 'strip-narrative' parameters.",
             requestBody =
                     @RequestBody(
                             description =
@@ -267,6 +287,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "strip-narrative",
+            required = false,
+            schema = @Schema(type = "boolean"),
+            description =
+                    "Optional. Whether the narrative (the top-level 'text') is left out of the validation: 'true' (faster, the XHTML is not checked) or 'false' (the narrative is validated). Default: the configured value.")
     @PostMapping(
             value = "/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -276,9 +303,10 @@ public class FhirValidationController {
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
             @RequestParam(value = "level", required = false) String level,
-            @RequestParam(value = "language", required = false) String language)
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "strip-narrative", required = false) String stripNarrative)
             throws Exception {
-        return handleValidate(request, null, profile, tx, level, language);
+        return handleValidate(request, null, profile, tx, level, language, stripNarrative);
     }
 
     @Operation(
@@ -344,6 +372,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "strip-narrative",
+            required = false,
+            schema = @Schema(type = "boolean"),
+            description =
+                    "Optional. Whether the narrative (the top-level 'text') is left out of the validation: 'true' (faster, the XHTML is not checked) or 'false' (the narrative is validated). Default: the configured value.")
     @PostMapping(
             value = "/validateResource",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -353,9 +388,10 @@ public class FhirValidationController {
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
             @RequestParam(value = "level", required = false) String level,
-            @RequestParam(value = "language", required = false) String language)
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "strip-narrative", required = false) String stripNarrative)
             throws Exception {
-        return handleValidate(request, null, profile, tx, level, language);
+        return handleValidate(request, null, profile, tx, level, language, stripNarrative);
     }
 
     @Operation(
@@ -425,6 +461,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "strip-narrative",
+            required = false,
+            schema = @Schema(type = "boolean"),
+            description =
+                    "Optional. Whether the narrative (the top-level 'text') is left out of the validation: 'true' (faster, the XHTML is not checked) or 'false' (the narrative is validated). Default: the configured value.")
     @PostMapping(
             value = "/{resourceType}/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -435,9 +478,10 @@ public class FhirValidationController {
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
             @RequestParam(value = "level", required = false) String level,
-            @RequestParam(value = "language", required = false) String language)
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "strip-narrative", required = false) String stripNarrative)
             throws Exception {
-        return handleValidate(request, resourceType, profile, tx, level, language);
+        return handleValidate(request, resourceType, profile, tx, level, language, stripNarrative);
     }
 
     @Operation(
@@ -516,6 +560,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "strip-narrative",
+            required = false,
+            schema = @Schema(type = "boolean"),
+            description =
+                    "Optional. Whether the narrative (the top-level 'text') is left out of the validation: 'true' (faster, the XHTML is not checked) or 'false' (the narrative is validated). Default: the configured value.")
     @PostMapping(
             value = "/{resourceType}/{id}/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -527,10 +578,11 @@ public class FhirValidationController {
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
             @RequestParam(value = "level", required = false) String level,
-            @RequestParam(value = "language", required = false) String language)
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "strip-narrative", required = false) String stripNarrative)
             throws Exception {
         log.debug("FhirValidationController::validateInstanceLevel called for {}/{}", resourceType, id);
-        return handleValidate(request, resourceType, profile, tx, level, language);
+        return handleValidate(request, resourceType, profile, tx, level, language, stripNarrative);
     }
 
     @Operation(
@@ -585,6 +637,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "strip-narrative",
+            required = false,
+            schema = @Schema(type = "boolean"),
+            description =
+                    "Optional. Whether the narrative (the top-level 'text') is left out of the validation: 'true' (faster, the XHTML is not checked) or 'false' (the narrative is validated). Default: the configured value.")
     @PostMapping(
             value = "/$validate-bundle",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -593,12 +652,14 @@ public class FhirValidationController {
             HttpServletRequest request,
             @RequestParam(value = "tx", required = false) String tx,
             @RequestParam(value = "level", required = false) String level,
-            @RequestParam(value = "language", required = false) String language)
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "strip-narrative", required = false) String stripNarrative)
             throws Exception {
         log.debug("FhirValidationController::validateBundle called");
         try (var admission = enginePool.admit()) {
             var body = readLimited(request);
-            var parsed = FhirUtil.parseValidateBundleRequestBody(body);
+            var parsed = FhirUtil.parseValidateBundleRequestBody(
+                    body, flag("strip-narrative", stripNarrative), FhirValidator.stripNarrative(configuration));
             if (parsed.entries == null) {
                 throw new IllegalArgumentException(
                         "The request body did not contain a 'resource' parameter with the Bundle to validate.");

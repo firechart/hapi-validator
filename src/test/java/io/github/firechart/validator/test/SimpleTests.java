@@ -77,7 +77,7 @@ public class SimpleTests {
             var source = json.getBytes(StandardCharsets.UTF_8);
             var original = source.clone();
 
-            var prepared = FhirUtil.prepareResource(source);
+            var prepared = FhirUtil.prepareResource(source, true);
 
             assertEquals("Patient", prepared.resourceType(), json);
             assertArrayEquals(original, source, "the bytes of the request must not be changed");
@@ -94,7 +94,8 @@ public class SimpleTests {
 
     @Test
     public void prepareResource_narrativeOnly_leavesAnEmptyObject() throws Throwable {
-        var prepared = FhirUtil.prepareResource("{ \"text\": { \"div\": \"x\" } }".getBytes(StandardCharsets.UTF_8));
+        var prepared =
+                FhirUtil.prepareResource("{ \"text\": { \"div\": \"x\" } }".getBytes(StandardCharsets.UTF_8), true);
 
         assertNull(prepared.resourceType());
         assertEquals("{}", new String(prepared.bytes(), StandardCharsets.UTF_8).replace(" ", ""));
@@ -106,7 +107,7 @@ public class SimpleTests {
                 .getBytes(StandardCharsets.UTF_8);
 
         org.junit.jupiter.api.Assertions.assertSame(
-                body, FhirUtil.prepareResource(body).bytes());
+                body, FhirUtil.prepareResource(body, true).bytes());
     }
 
     @Test
@@ -122,13 +123,13 @@ public class SimpleTests {
         withBom[1] = (byte) 0xBB;
         withBom[2] = (byte) 0xBF;
         System.arraycopy(utf8, 0, withBom, 3, utf8.length);
-        var prepared = FhirUtil.prepareResource(withBom);
+        var prepared = FhirUtil.prepareResource(withBom, true);
         assertEquals("Patient", prepared.resourceType());
         assertEquals(' ', prepared.bytes()[0]);
         assertEquals(expected, mapper.readTree(prepared.bytes()));
 
         // UTF-16 is turned into UTF-8.
-        prepared = FhirUtil.prepareResource(json.getBytes(StandardCharsets.UTF_16LE));
+        prepared = FhirUtil.prepareResource(json.getBytes(StandardCharsets.UTF_16LE), true);
         assertEquals("Patient", prepared.resourceType());
         assertEquals(expected, mapper.readTree(new String(prepared.bytes(), StandardCharsets.UTF_8)));
     }
@@ -137,7 +138,8 @@ public class SimpleTests {
     public void prepareResource_malformedJson_isRejected() {
         var body = "{ \"resourceType\": \"Patient\", \"id\": ".getBytes(StandardCharsets.UTF_8);
 
-        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () -> FhirUtil.prepareResource(body));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                java.io.IOException.class, () -> FhirUtil.prepareResource(body, true));
     }
 
     /// Entries are slices of the Bundle: no narrative, the resource type read on the way, and one
@@ -213,10 +215,54 @@ public class SimpleTests {
                 }
                 """.getBytes(StandardCharsets.UTF_8);
 
-        var parsed = FhirUtil.parseValidateBundleRequestBody(body);
+        var parsed = FhirUtil.parseValidateBundleRequestBody(body, null, true);
 
         assertEquals(Boolean.TRUE, parsed.tx);
         assertEquals(1, parsed.entries.size());
         assertEquals("Patient", parsed.entries.get(0).getResourceType());
+    }
+
+    /// The narrative stays when it is not to be stripped; the query string wins over the body.
+    @Test
+    public void stripNarrative_isDecidedByQueryThenBodyThenDefault() throws Throwable {
+        var resource = "{ \"resourceType\": \"Patient\", \"text\": { \"div\": \"<div>x</div>\" } }";
+        var bare = resource.getBytes(StandardCharsets.UTF_8);
+
+        var kept = FhirUtil.parseValidateRequestBody(bare, null, false);
+        org.junit.jupiter.api.Assertions.assertSame(bare, kept.resourceBytes);
+        org.junit.jupiter.api.Assertions.assertFalse(kept.narrativeStripped);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                FhirUtil.parseValidateRequestBody(bare, null, true).narrativeStripped);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                FhirUtil.parseValidateRequestBody(bare, true, false).narrativeStripped);
+        org.junit.jupiter.api.Assertions.assertFalse(
+                FhirUtil.parseValidateRequestBody(bare, false, true).narrativeStripped);
+
+        var wrapped = ("{ \"resourceType\": \"Parameters\", \"parameter\": ["
+                        + "{ \"name\": \"strip-narrative\", \"valueBoolean\": false },"
+                        + "{ \"name\": \"resource\", \"resource\": " + resource + " } ] }")
+                .getBytes(StandardCharsets.UTF_8);
+        var fromBody = FhirUtil.parseValidateRequestBody(wrapped, null, true);
+        org.junit.jupiter.api.Assertions.assertFalse(fromBody.narrativeStripped);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                new String(fromBody.resourceBytes, StandardCharsets.UTF_8).contains("<div>x</div>"));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                FhirUtil.parseValidateRequestBody(wrapped, true, true).narrativeStripped);
+
+        // A resource without a narrative is never marked: the validator may say that it has none.
+        var plain = "{ \"resourceType\": \"Patient\" }".getBytes(StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(
+                FhirUtil.parseValidateRequestBody(plain, true, true).narrativeStripped);
+
+        var bundle = ("{ \"resourceType\": \"Bundle\", \"type\": \"batch\", \"entry\": [ { \"resource\": " + resource
+                        + " }, { \"resource\": { \"resourceType\": \"Patient\" } } ] }")
+                .getBytes(StandardCharsets.UTF_8);
+        var stripped = FhirUtil.splitBundle(bundle, true);
+        org.junit.jupiter.api.Assertions.assertTrue(stripped.get(0).isNarrativeStripped());
+        org.junit.jupiter.api.Assertions.assertFalse(stripped.get(1).isNarrativeStripped());
+        var untouched = FhirUtil.splitBundle(bundle, false);
+        org.junit.jupiter.api.Assertions.assertFalse(untouched.get(0).isNarrativeStripped());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                untouched.get(0).getResourceJson().contains("<div>x</div>"));
     }
 }

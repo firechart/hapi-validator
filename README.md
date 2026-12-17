@@ -115,33 +115,59 @@ parameters below. Errors, such as a malformed body, are returned as an `Operatio
 | `tx`       | query or body     | `false` turns terminology validation off for this request. It is always off when no terminology server is configured. |
 | `level`    | query or body     | The lowest issue level to report: `info`, `warning` or `error`. Default: all issues.     |
 | `language` | query or body     | Language tag, e.g. `de` or `de-DE`: the language of the validation messages and of the display names checked in terminology validation. Default: `validator.language`. |
+| `strip-narrative` | query or body | `true` leaves the narrative of the resource out of the validation, `false` validates it. Default: `validator.strip-narrative`. See [Narrative](#narrative). |
 | `mode`     | body              | Accepted for compatibility with the standard operation.                                  |
 
 A query parameter takes precedence over the same parameter in the body.
 
+### Narrative
+
+The narrative of a resource (its top-level `text` element) is XHTML for people to read. Checking
+it costs time and says nothing about the data, so by default the service takes it out before the
+resource goes to the validator:
+
+- the XHTML of the narrative is not checked;
+- the best practice warning `dom-6` ("a resource should have narrative") is not reported for a
+  resource that has a narrative, since it was the service that took it out. A resource without one
+  still gets the warning;
+- only the narrative of the resource itself (of every entry, for `$validate-bundle`) is taken out.
+  Narratives of contained resources and `Composition.section.text` are validated as usual.
+
+To validate narratives too, set `validator.strip-narrative: false` for the whole service, or
+send `strip-narrative=false` with a request:
+
+```sh
+curl -X POST 'http://localhost:8080/$validate?strip-narrative=false' \
+     -H 'Content-Type: application/fhir+json' --data-binary @patient.json
+```
+
+> **Changed:** this setting replaces `validator.remove-text`, which did not control the narrative
+> of the validated resource.
+
 ## Configuration
 
-Settings come from `application.yaml` or from command-line arguments. The defaults are in
-[src/main/resources/application.yaml](src/main/resources/application.yaml).
+Settings come from `application.yaml` or from command-line arguments. The shipped file is
+[src/main/resources/application.yaml](src/main/resources/application.yaml): it sets only what
+differs from the defaults below and lists the other settings as comments, each with its default.
 
-| Property                  | Description                                                                             |
-|---------------------------|-----------------------------------------------------------------------------------------|
-| `server.port`             | HTTP port (default `8080`).                                                             |
-| `validator.sv`            | FHIR version (default `4.0.1`; only R4 is supported).                                   |
-| `validator.ig`            | FHIR packages to load, as `name#version`. Their dependencies are loaded automatically.  |
-| `validator.poolSize`      | Number of validation engines. Default: the number of CPU cores available to the JVM (in a container, its CPU limit). |
-| `validator.cloneEngines`  | Default `true`: engines 2..N are copies of the first one and share its loaded definitions. `false`: every engine loads the packages itself. See [Recommendations](#cloned-engines). |
-| `validator.bundleParallelism` | The most engines one `$validate-bundle` request may use. Default: the pool size; `1` validates the entries one after another. |
-| `validator.queueSize`     | How many requests may wait for a free engine; further ones get 503. Default: 8 per engine. |
-| `validator.acquireTimeout` | How long a request may wait for a free engine before it gets 503. Default `30s`.       |
-| `validator.tx-server`     | URL of a terminology server. When empty, terminology validation is off.                 |
-| `validator.tx-log`        | File for the log of terminology server calls.                                           |
-| `validator.tx-cache`      | Folder for the terminology cache.                                                       |
-| `validator.language`      | Default language of the validation messages and of the display names checked in terminology validation, e.g. `de`. Default: English. A request can override it with the `language` parameter. |
-| `validator.sct`           | SNOMED CT edition for terminology validation: an edition code (`731000124108`) or an alias of the HL7 validator (`intl`, `us`, ...). Default: the international edition. Same as `-sct` of the HL7 validator. |
-| `validator.unknown-codesystems-cause-errors` | Whether a code from a code system that neither the validator nor the terminology server knows is reported as an error (`true`) or as a warning (`false`, the default). Same as `-unknown-codesystems-cause-errors` of the HL7 validator. |
-| `validator.remove-text`   | Leave the narrative (`text`) out of the returned `OperationOutcome`.                    |
-| `otel.*`                  | OpenTelemetry export (metrics and logs; traces are off). `otel.sdk.disabled=true` turns it off. |
+| Property | Default | Description |
+|---|---|---|
+| `server.port` | `8080` | HTTP port. |
+| `validator.sv` | `4.0.1` | FHIR version. Only R4 is supported. |
+| `validator.ig` | none (the shipped file loads IPS 2.0.1 and US Core 9.0.0) | FHIR packages to load, as `name#version`. Their dependencies are loaded automatically. |
+| `validator.poolSize` | number of CPU cores | Number of validation engines. The cores are those available to the JVM: in a container, its CPU limit. |
+| `validator.cloneEngines` | `true` | `true`: engines 2..N are copies of the first one and share its loaded definitions. `false`: every engine loads the packages itself. See [Recommendations](#cloned-engines). |
+| `validator.bundleParallelism` | the pool size | The most engines one `$validate-bundle` request may use. `1` validates the entries one after another. |
+| `validator.queueSize` | 8 per engine | How many requests may wait for a free engine; further ones get 503. |
+| `validator.acquireTimeout` | `30s` | How long a request may wait for a free engine before it gets 503. |
+| `validator.tx-server` | none | URL of a terminology server. Without one, terminology validation is off. |
+| `validator.tx-log` | none (no log) | File for the log of terminology server calls. |
+| `validator.tx-cache` | `default-tx-cache` in the temporary directory, chosen by the HL7 validator | Folder for the terminology cache. Used only with a terminology server. |
+| `validator.language` | `en` | Default language of the validation messages and of the display names checked in terminology validation, e.g. `de`. A request can override it with the `language` parameter. |
+| `validator.sct` | the international edition | SNOMED CT edition for terminology validation: an edition code (`731000124108`) or an alias of the HL7 validator (`intl`, `us`, ...). Same as `-sct` of the HL7 validator. |
+| `validator.unknown-codesystems-cause-errors` | `false` | Whether a code from a code system that neither the validator nor the terminology server knows is reported as an error (`true`) or as a warning (`false`). Same as `-unknown-codesystems-cause-errors` of the HL7 validator. |
+| `validator.strip-narrative` | `true` | `true`: the narrative of a resource is left out of the validation. `false`: it is validated. A request can override it with the `strip-narrative` parameter. See [Narrative](#narrative). |
+| `otel.*` | metrics and logs exported, traces off | OpenTelemetry export. `otel.sdk.disabled=true` turns it off. See [Observability](#observability). |
 
 Property names are matched loosely (Spring Boot relaxed binding): `validator.tx-server` and
 `validator.txServer`, or `validator.poolSize` and `validator.pool-size`, are the same property.

@@ -36,9 +36,12 @@ public class FhirValidatorConfiguration {
      */
     String txCache;
     /**
-     * Removes OperationOutcome text from the validation result. This is an optional field.
+     * Whether the narrative (the top-level 'text') of a resource is taken out before validation, so
+     * that the validator does not spend time on its XHTML. The complaint that a resource has no
+     * narrative (dom-6) is then left out for the resources that had one. A request can override it
+     * with its 'strip-narrative' parameter. Default: true.
      */
-    Boolean removeText = false;
+    Boolean stripNarrative = true;
 
     /**
      * Default language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names

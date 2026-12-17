@@ -388,6 +388,75 @@ class ValidateEndpointIT {
         assertTrue(errorDiagnostics(response).contains("language"));
     }
 
+    private static final String PATIENT_WITH_NARRATIVE = """
+            { "resourceType": "Patient", "id": "n1",
+              "text": { "status": "generated",
+                        "div": "<div xmlns=\\"http://www.w3.org/1999/xhtml\\"><script>x</script></div>" },
+              "gender": "female" }
+            """;
+
+    /// By default the narrative is taken out: its XHTML is not checked, and the validator is not
+    /// allowed to complain (dom-6) that a resource which has a narrative has none.
+    @Test
+    void stripNarrative_default_skipsTheNarrativeWithoutDom6() throws Exception {
+        var body = PATIENT_WITH_NARRATIVE.getBytes(StandardCharsets.UTF_8);
+
+        var stripped = post("/$validate", body).getBody();
+        assertFalse(stripped.contains("dom-6"), "dom-6 reported for a resource with a narrative: " + stripped);
+        assertFalse(stripped.contains("script"), "the narrative must not be validated: " + stripped);
+        assertEquals(stripped, post("/$validate?strip-narrative=true", body).getBody());
+
+        // A resource that really has no narrative still gets the best practice warning.
+        var none = post(
+                        "/$validate",
+                        "{ \"resourceType\": \"Patient\", \"gender\": \"female\" }".getBytes(StandardCharsets.UTF_8))
+                .getBody();
+        assertTrue(none.contains("dom-6"), "expected dom-6 for a resource without a narrative: " + none);
+    }
+
+    @Test
+    void stripNarrative_false_validatesTheNarrative() throws Exception {
+        var body = PATIENT_WITH_NARRATIVE.getBytes(StandardCharsets.UTF_8);
+
+        var validated = post("/$validate?strip-narrative=false", body).getBody();
+        assertTrue(validated.contains("script"), "expected the XHTML of the narrative to be checked: " + validated);
+        assertFalse(validated.contains("dom-6"), validated);
+
+        var parameters = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": %s },
+                    { "name": "strip-narrative", "valueBoolean": false }
+                  ]
+                }
+                """.formatted(PATIENT_WITH_NARRATIVE);
+        var fromBody =
+                post("/$validate", parameters.getBytes(StandardCharsets.UTF_8)).getBody();
+        assertTrue(fromBody.contains("script"), "strip-narrative in a Parameters body must work: " + fromBody);
+    }
+
+    @Test
+    void stripNarrative_appliesToEveryBundleEntry() throws Exception {
+        var bundle = """
+                { "resourceType": "Bundle", "type": "batch",
+                  "entry": [ { "fullUrl": "urn:uuid:5f1c2a0e-0000-4000-8000-000000000001", "resource": %s } ] }
+                """.formatted(PATIENT_WITH_NARRATIVE).getBytes(StandardCharsets.UTF_8);
+
+        var stripped = post("/$validate-bundle", bundle).getBody();
+        assertFalse(stripped.contains("dom-6"), stripped);
+        assertFalse(stripped.contains("script"), stripped);
+        var validated = post("/$validate-bundle?strip-narrative=false", bundle).getBody();
+        assertTrue(validated.contains("script"), validated);
+    }
+
+    @Test
+    void stripNarrative_invalidValue_returns400() throws Exception {
+        var response = post("/$validate?strip-narrative=maybe", loadPatient());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(errorDiagnostics(response).contains("strip-narrative"));
+    }
+
     private static String operationDefinition(JsonNode node, String operationName) {
         for (var op : node.get("operation")) {
             if (operationName.equals(op.get("name").asText())) {

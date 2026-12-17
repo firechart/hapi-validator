@@ -91,8 +91,8 @@ public abstract class ConsoleTestBase {
         config.setTxServer((String) section.get("tx-server"));
         config.setTxLog((String) section.get("tx-log"));
         config.setTxCache((String) section.get("tx-cache"));
-        var removeText = section.get("remove-text");
-        config.setRemoveText(removeText == null ? Boolean.FALSE : (Boolean) removeText);
+        var stripNarrative = section.get("strip-narrative");
+        config.setStripNarrative(stripNarrative == null ? Boolean.TRUE : (Boolean) stripNarrative);
 
         return config;
     }

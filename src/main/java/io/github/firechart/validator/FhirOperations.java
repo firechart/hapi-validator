@@ -50,7 +50,7 @@ public final class FhirOperations {
                 + "guides and, optionally, a given profile. Compatible with the standard $validate operation ("
                 + HL7_VALIDATE_URL + ") when invoked at the type or instance level, with these differences: "
                 + "it can also be invoked at the system level, in which case the resource type is taken from "
-                + "the resource itself; it accepts the additional 'tx', 'level' and 'language' parameters; and, since the "
+                + "the resource itself; it accepts the additional 'tx', 'level', 'language' and 'strip-narrative' parameters; and, since the "
                 + "service does not store resources, the resource to validate must always be supplied.");
         od.setComment("Invocation: POST [base]/$validate, [base]/[type]/$validate or [base]/[type]/[id]/$validate. "
                 + "The body is either the resource itself or a Parameters resource. Input parameters may also be "
@@ -173,5 +173,18 @@ public final class FhirOperations {
                         + "messages (English is used where a message has no translation) and the language in "
                         + "which the display names of codes are checked. Default: the language configured for "
                         + "the service.");
+        od.addParameter()
+                .setName("strip-narrative")
+                .setUse(OperationParameterUse.IN)
+                .setMin(0)
+                .setMax("1")
+                .setType("boolean")
+                .setDocumentation("Whether the narrative (the top-level 'text' element) is left out of the "
+                        + "validation. With true the XHTML of the narrative is not checked, which saves time, and "
+                        + "the best practice warning that a resource has no narrative (dom-6) is not reported for a "
+                        + "resource that has one. With false the narrative is validated like the rest of the "
+                        + "resource. Narratives of contained resources and of Composition sections are always "
+                        + "validated. Default: the value configured for the service. In the query string, "
+                        + "'true', 'false', '1' and '0' are accepted.");
     }
 }

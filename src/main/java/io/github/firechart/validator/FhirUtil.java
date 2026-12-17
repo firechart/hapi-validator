@@ -44,11 +44,18 @@ public class FhirUtil {
         public String level;
         /// The {@code language} input parameter, or {@code null} if absent.
         public String language;
+        /// The {@code strip-narrative} input parameter, or {@code null} if absent.
+        public Boolean stripNarrative;
+        /// Whether the resource had a narrative that was taken out. Not set for `$validate-bundle`,
+        /// where every entry has its own.
+        public boolean narrativeStripped;
     }
 
-    /// A resource that is ready for the validator: its JSON with the narrative blanked out, and the
-    /// resource type that was read on the way ({@code null} if the JSON has none).
-    public record PreparedResource(byte[] bytes, String resourceType) {}
+    /// A resource that is ready for the validator: its JSON, with the narrative blanked out if that
+    /// was asked for, and the resource type that was read on the way ({@code null} if the JSON has
+    /// none). {@code narrativeStripped} tells whether the resource had a narrative that was taken
+    /// out: the validator must then not complain that there is none.
+    public record PreparedResource(byte[] bytes, String resourceType, boolean narrativeStripped) {}
 
     /// Parses the body of a `$validate` request (see {@link FhirOperations}). As for any FHIR
     /// operation, the body may either be the resource to validate directly, or a
@@ -57,19 +64,27 @@ public class FhirUtil {
     /// The plain-resource form is the common case. It is read in one streaming pass and never
     /// turned into a tree or written out again: the bytes handed to the validator are the bytes of
     /// the request, with the narrative blanked out (see {@link #prepareResource}).
-    public static ParsedValidateRequest parseValidateRequestBody(byte[] body) throws IOException {
+    ///
+    /// @param stripNarrative the {@code strip-narrative} parameter of the query string, or
+    ///     {@code null} if it has none; takes precedence over the one in a {@code Parameters} body
+    /// @param stripByDefault what to do when the request does not say
+    public static ParsedValidateRequest parseValidateRequestBody(
+            byte[] body, Boolean stripNarrative, boolean stripByDefault) throws IOException {
         var result = new ParsedValidateRequest();
         var scan = scanResource(body);
         if (!"Parameters".equals(scan.resourceType)) {
-            var prepared = prepared(scan);
+            var prepared = prepared(scan, stripNarrative != null ? stripNarrative : stripByDefault);
             result.resourceBytes = prepared.bytes();
             result.resourceType = prepared.resourceType();
+            result.narrativeStripped = prepared.narrativeStripped();
             return result;
         }
         var resourceNode = readParameters(body, result);
         if (resourceNode != null) {
             result.resourceType = textOrNull(resourceNode.get("resourceType"));
-            resourceNode.remove("text");
+            if (strip(stripNarrative, result, stripByDefault)) {
+                result.narrativeStripped = resourceNode.remove("text") != null;
+            }
             result.resourceBytes = OBJECT_MAPPER.writeValueAsBytes(resourceNode);
         }
         return result;
@@ -81,9 +96,10 @@ public class FhirUtil {
     /// {@code Parameters} resource with no {@code resource} part.
     ///
     /// @throws IllegalArgumentException if the resource is not a usable Bundle
-    public static ParsedValidateRequest parseValidateBundleRequestBody(byte[] body) throws IOException {
+    public static ParsedValidateRequest parseValidateBundleRequestBody(
+            byte[] body, Boolean stripNarrative, boolean stripByDefault) throws IOException {
         var result = new ParsedValidateRequest();
-        var scan = scanBundle(body);
+        var scan = scanBundle(body, stripNarrative != null ? stripNarrative : stripByDefault);
         if (!"Parameters".equals(scan.resourceType)) {
             result.resourceType = scan.resourceType;
             result.entries = entriesOf(scan);
@@ -92,9 +108,22 @@ public class FhirUtil {
         var resourceNode = readParameters(body, result);
         if (resourceNode != null) {
             result.resourceType = textOrNull(resourceNode.get("resourceType"));
-            result.entries = entriesOf(scanBundle(OBJECT_MAPPER.writeValueAsBytes(resourceNode)));
+            result.entries = entriesOf(scanBundle(
+                    OBJECT_MAPPER.writeValueAsBytes(resourceNode), strip(stripNarrative, result, stripByDefault)));
         }
         return result;
+    }
+
+    /// {@link #parseValidateRequestBody(byte[], Boolean, boolean)} for a request that does not say
+    /// what to do with the narrative: it is taken out.
+    public static ParsedValidateRequest parseValidateRequestBody(byte[] body) throws IOException {
+        return parseValidateRequestBody(body, null, true);
+    }
+
+    /// The query string first, then the {@code Parameters} body, then the default.
+    private static boolean strip(Boolean query, ParsedValidateRequest parsed, boolean byDefault) {
+        if (query != null) return query;
+        return parsed.stripNarrative != null ? parsed.stripNarrative : byDefault;
     }
 
     /// Reads the input parameters of a {@code Parameters} body into {@code result} and returns the
@@ -127,6 +156,10 @@ public class FhirUtil {
                 }
                 case "level" -> result.level = firstText(part, "valueCode", "valueString");
                 case "language" -> result.language = firstText(part, "valueCode", "valueString");
+                case "strip-narrative" -> {
+                    var value = part.get("valueBoolean");
+                    if (value != null && value.isBoolean()) result.stripNarrative = value.asBoolean();
+                }
                 default -> {
                     /* ignore unrecognized parameters */
                 }
@@ -136,7 +169,8 @@ public class FhirUtil {
     }
 
     /// Prepares a resource for the validator in one streaming pass over its JSON: reads the
-    /// {@code resourceType} and blanks out the top-level {@code text} (narrative).
+    /// {@code resourceType} and, if {@code stripNarrative} is set, blanks out the top-level
+    /// {@code text} (narrative).
     ///
     /// Narrative is human-readable prose that the validator XHTML-parses during the load phase;
     /// taking it out removes that cost without affecting structural validation. It is overwritten
@@ -145,8 +179,8 @@ public class FhirUtil {
     /// positions in the JSON that was sent. Without a narrative the bytes are returned as they are.
     ///
     /// @throws IOException if the bytes are not well-formed JSON
-    public static PreparedResource prepareResource(byte[] resourceJson) throws IOException {
-        return prepared(scanResource(resourceJson));
+    public static PreparedResource prepareResource(byte[] resourceJson, boolean stripNarrative) throws IOException {
+        return prepared(scanResource(resourceJson), stripNarrative);
     }
 
     /// What one pass over a resource found: its type, and where its narrative is.
@@ -210,20 +244,21 @@ public class FhirUtil {
         return scan;
     }
 
-    private static PreparedResource prepared(ResourceScan scan) {
+    private static PreparedResource prepared(ResourceScan scan, boolean stripNarrative) {
         var bytes = scan.source;
         boolean bom = hasUtf8Bom(bytes);
-        if (scan.blankFrom < 0 && !bom) {
-            return new PreparedResource(bytes, scan.resourceType);
+        boolean strip = stripNarrative && scan.blankFrom >= 0;
+        if (!strip && !bom) {
+            return new PreparedResource(bytes, scan.resourceType, false);
         }
         var copy = bytes.clone();
         if (bom) {
             blank(copy, 0, UTF8_BOM_LENGTH);
         }
-        if (scan.blankFrom >= 0) {
+        if (strip) {
             blank(copy, scan.blankFrom, scan.blankTo);
         }
-        return new PreparedResource(copy, scan.resourceType);
+        return new PreparedResource(copy, scan.resourceType, strip);
     }
 
     /// Overwrites the range with spaces. Line breaks stay: a JSON string cannot contain one, so
@@ -309,18 +344,24 @@ public class FhirUtil {
 
     /// Splits a FHIR Bundle (UTF-8 JSON) into its entries. The Bundle is read in one streaming pass
     /// and is never turned into a tree: every entry gets the bytes of its resource as they are in
-    /// the Bundle, prepared for the validator on the way (see {@link #prepareResource}).
+    /// the Bundle, prepared for the validator on the way (see {@link #prepareResource}): without
+    /// its narrative if {@code stripNarrative} is set.
     ///
     /// Only the Bundle itself has to be sound. The resources may be invalid (contain empty
     /// elements, or be missing altogether): that is for the validator to report, entry by entry.
     ///
     /// @throws IllegalArgumentException if the JSON is not a usable Bundle
     /// @throws IOException if the bytes are not well-formed JSON
-    public static List<FhirEntryLax> splitBundle(byte[] bundleBytes) throws IOException {
+    public static List<FhirEntryLax> splitBundle(byte[] bundleBytes, boolean stripNarrative) throws IOException {
         if (bundleBytes == null || bundleBytes.length == 0) {
             throw new IllegalArgumentException("The Bundle array cannot be null or empty");
         }
-        return entriesOf(scanBundle(bundleBytes));
+        return entriesOf(scanBundle(bundleBytes, stripNarrative));
+    }
+
+    /// {@link #splitBundle(byte[], boolean)} without the narratives.
+    public static List<FhirEntryLax> splitBundle(byte[] bundleBytes) throws IOException {
+        return splitBundle(bundleBytes, true);
     }
 
     /// What one pass over a Bundle found.
@@ -358,13 +399,13 @@ public class FhirUtil {
         return scan.entries;
     }
 
-    private static BundleScan scanBundle(byte[] bytes) throws IOException {
-        var scan = scanBundleOnce(bytes);
+    private static BundleScan scanBundle(byte[] bytes, boolean stripNarrative) throws IOException {
+        var scan = scanBundleOnce(bytes, stripNarrative);
         // No byte offsets: the JSON is not UTF-8 (UTF-16 or UTF-32, which Jackson detects).
-        return scan != null ? scan : scanBundleOnce(toUtf8(bytes));
+        return scan != null ? scan : scanBundleOnce(toUtf8(bytes), stripNarrative);
     }
 
-    private static BundleScan scanBundleOnce(byte[] bytes) throws IOException {
+    private static BundleScan scanBundleOnce(byte[] bytes, boolean stripNarrative) throws IOException {
         var scan = new BundleScan();
         try (var parser = JSON_FACTORY.createParser(bytes)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -384,7 +425,9 @@ public class FhirUtil {
                     case "type" -> scan.hasType = true;
                     case "entry" -> {
                         scan.hasEntry = true;
-                        scan.entries = value == JsonToken.START_ARRAY ? readEntries(parser, bytes, scan) : null;
+                        scan.entries = value == JsonToken.START_ARRAY
+                                ? readEntries(parser, bytes, scan, stripNarrative)
+                                : null;
                     }
                     default -> {
                         /* of no interest here */
@@ -397,8 +440,8 @@ public class FhirUtil {
     }
 
     /// Reads {@code Bundle.entry}: the parser is on its START_ARRAY and is left on its END_ARRAY.
-    private static List<FhirEntryLax> readEntries(JsonParser parser, byte[] source, BundleScan scan)
-            throws IOException {
+    private static List<FhirEntryLax> readEntries(
+            JsonParser parser, byte[] source, BundleScan scan, boolean stripNarrative) throws IOException {
         var entries = new ArrayList<FhirEntryLax>();
         for (var token = parser.nextToken(); token != JsonToken.END_ARRAY; token = parser.nextToken()) {
             if (token != JsonToken.START_OBJECT) {
@@ -418,7 +461,8 @@ public class FhirUtil {
                     var resource = scanResourceObject(parser, source);
                     int end = (int) parser.currentTokenLocation().getByteOffset() + 1;
                     var bytes = Arrays.copyOfRange(source, start, end);
-                    if (resource.blankFrom >= 0) {
+                    entry.narrativeStripped = stripNarrative && resource.blankFrom >= 0;
+                    if (entry.narrativeStripped) {
                         blank(bytes, resource.blankFrom - start, resource.blankTo - start);
                     }
                     entry.resourceByteArray = bytes;

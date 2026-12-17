@@ -82,6 +82,27 @@ public class FhirValidator {
         return uniqueMessages;
     }
 
+    /// Whether the narrative is taken out when the request does not say (see
+    /// {@link FhirValidatorConfiguration#stripNarrative}).
+    public static boolean stripNarrative(FhirValidatorConfiguration configuration) {
+        return !Boolean.FALSE.equals(configuration.getStripNarrative());
+    }
+
+    /// The suffix of the id of the invariant "a resource should have narrative for robust
+    /// management" ({@code text.div.exists()}), which every DomainResource is checked against.
+    private static final String NARRATIVE_INVARIANT = "#dom-6";
+
+    /// Removes the complaint that the resource has no narrative. Called when the resource had one
+    /// and it was taken out before validation: the complaint is then about this service, not about
+    /// the resource. Only the resource itself is concerned: contained resources are not touched,
+    /// and are reported as the validator sees them.
+    static void dropMissingNarrative(List<ValidationMessage> messages) {
+        messages.removeIf(message -> message.getInvId() != null
+                && message.getInvId().endsWith(NARRATIVE_INVARIANT)
+                && message.getLocation() != null
+                && message.getLocation().indexOf('.') < 0);
+    }
+
     /// Builds an R4 {@link OperationOutcome} directly from validation messages, without any
     /// intermediate R5 model or version conversion step.
     protected static OperationOutcome messagesToR4Outcome(List<ValidationMessage> messages) {
@@ -132,7 +153,8 @@ public class FhirValidator {
         if (requestBundle == null || requestBundle.length == 0) {
             throw new IllegalArgumentException("Bundle cannot be null");
         }
-        return validateBundle(FhirUtil.splitBundle(requestBundle), requestBundle.length, configuration, options);
+        var entries = FhirUtil.splitBundle(requestBundle, stripNarrative(configuration));
+        return validateBundle(entries, requestBundle.length, configuration, options);
     }
 
     /// Validates the entries of a Bundle that has been split already (see
@@ -202,7 +224,6 @@ public class FhirValidator {
             FhirValidationRequestOptions options)
             throws Exception {
 
-        boolean removeText = configuration.removeText != null && configuration.removeText;
         // One slot per entry: workers write only the slots of the entries they took, so the response
         // keeps the order of the request without any locking.
         var responseEntries = new Bundle.BundleEntryComponent[entries.size()];
@@ -232,14 +253,7 @@ public class FhirValidator {
                         if (logContext != null) MDC.setContextMap(logContext);
                         try {
                             validateEntries(
-                                    helperEngine,
-                                    options,
-                                    entries,
-                                    responseEntries,
-                                    nextEntry,
-                                    removeText,
-                                    traceContext,
-                                    true);
+                                    helperEngine, options, entries, responseEntries, nextEntry, traceContext, true);
                         } catch (Throwable t) {
                             // The entries this helper did not finish are validated below.
                             log.warn("FhirValidator::validateBundleR4Lax - helper stopped: {}", String.valueOf(t));
@@ -252,8 +266,7 @@ public class FhirValidator {
 
                 String times;
                 try {
-                    times = validateEntries(
-                            engine, options, entries, responseEntries, nextEntry, removeText, traceContext, false);
+                    times = validateEntries(engine, options, entries, responseEntries, nextEntry, traceContext, false);
                 } finally {
                     for (var helper : helpers) {
                         joinUninterruptibly(helper);
@@ -264,12 +277,7 @@ public class FhirValidator {
                     if (responseEntries[i] == null) {
                         var validator = configure(engine, options);
                         responseEntries[i] = validateEntry(
-                                validator,
-                                entries.get(i),
-                                i,
-                                engine.asSdList(options.profileList),
-                                removeText,
-                                options);
+                                validator, entries.get(i), i, engine.asSdList(options.profileList), options);
                     }
                 }
 
@@ -315,7 +323,6 @@ public class FhirValidator {
             List<FhirEntryLax> entries,
             Bundle.BundleEntryComponent[] responseEntries,
             AtomicInteger nextEntry,
-            boolean removeText,
             Context traceContext,
             boolean helper)
             throws IOException {
@@ -328,8 +335,7 @@ public class FhirValidator {
             while (!(helper && enginePool.hasWaiters())) {
                 int index = nextEntry.getAndIncrement();
                 if (index >= entries.size()) break;
-                responseEntries[index] =
-                        validateEntry(validator, entries.get(index), index, profiles, removeText, options);
+                responseEntries[index] = validateEntry(validator, entries.get(index), index, profiles, options);
             }
             return validator.reportTimes();
         } catch (IOException | RuntimeException | Error e) {
@@ -346,7 +352,6 @@ public class FhirValidator {
             FhirEntryLax entry,
             int index,
             List<StructureDefinition> profiles,
-            boolean removeText,
             FhirValidationRequestOptions options) {
         var messages = new ArrayList<ValidationMessage>();
         var bytes = entry.resourceByteArray;
@@ -368,6 +373,9 @@ public class FhirValidator {
             // The bytes are ready for the validator (no narrative, see FhirUtil.splitBundle): nothing
             // is done to the JSON while the engine is held, except by the validator itself.
             validator.validate(null, messages, new ByteArrayInputStream(bytes), FhirFormat.JSON, profiles);
+            if (entry.narrativeStripped) {
+                dropMissingNarrative(messages);
+            }
             ooR4 = messagesToR4Outcome(messages);
             for (var message : messages) {
                 if (message.isError()) {
@@ -393,10 +401,6 @@ public class FhirValidator {
                 count(messages, ValidationMessage.IssueSeverity.ERROR)
                         + count(messages, ValidationMessage.IssueSeverity.FATAL),
                 count(messages, ValidationMessage.IssueSeverity.WARNING));
-
-        if (removeText) {
-            ooR4.setText(null);
-        }
 
         var responseEntry = new Bundle.BundleEntryComponent();
         responseEntry.setFullUrl(entry.getFullUrl());
@@ -426,10 +430,10 @@ public class FhirValidator {
             throws Exception {
         FhirUtil.PreparedResource resource;
         try {
-            resource = FhirUtil.prepareResource(resourceBytes);
+            resource = FhirUtil.prepareResource(resourceBytes, stripNarrative(configuration));
         } catch (IOException e) {
             // Not JSON: the validator gets it as it is and reports what is wrong with it.
-            resource = new FhirUtil.PreparedResource(resourceBytes, null);
+            resource = new FhirUtil.PreparedResource(resourceBytes, null, false);
         }
         return validateResource(resource, configuration, options);
     }
@@ -466,11 +470,10 @@ public class FhirValidator {
                         new ByteArrayInputStream(resourceBytes),
                         FhirFormat.JSON,
                         engine.asSdList(options.profileList));
-                boolean removeText = configuration.getRemoveText() != null && configuration.getRemoveText();
-                var ooR4 = messagesToR4Outcome(messages);
-                if (removeText) {
-                    ooR4.setText(null);
+                if (resource.narrativeStripped()) {
+                    dropMissingNarrative(messages);
                 }
+                var ooR4 = messagesToR4Outcome(messages);
                 validationResult.messages = messages;
                 validationResult.resourceBytes = parserR4.composeBytes(ooR4);
                 if (messages.stream().anyMatch(ValidationMessage::isError)) {

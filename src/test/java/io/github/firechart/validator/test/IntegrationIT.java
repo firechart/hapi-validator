@@ -132,7 +132,6 @@ class IntegrationIT {
         options.setDisableTerminology(true);
 
         var oneEngine = new FhirValidatorConfiguration();
-        oneEngine.setRemoveText(configuration.getRemoveText());
         oneEngine.setBundleParallelism(1);
         var expected = validator.validateBundle(bundleBytes, oneEngine, options);
 

@@ -1,5 +1,5 @@
 server:
-  port: 8080                                                         # HTTP port
+  port: 8080                                                         # HTTP port. Default: 8080
 
 spring:
   application:
@@ -18,23 +18,23 @@ management:
         enabled: true                                                # Liveness and readiness, also outside Kubernetes
 
 validator:
-  sv: '4.0.1'                                                        # FHIR version (only R4 is supported)
-  ig:                                                                # FHIR packages to load, as name#version
+  sv: '4.0.1'                                                        # FHIR version (only R4 is supported). Default: 4.0.1
+  ig:                                                                # FHIR packages to load, as name#version. Default: none
     - 'hl7.fhir.uv.ips#2.0.1'                                        # International Patient Summary
     - 'hl7.fhir.us.core#9.0.0'                                       # US Core
 
-  # tx-server: 'https://terminology.example.org/fhir'                # Terminology server; none = no terminology checks
-  # tx-log: /logs/tx.log                                             # Log of the terminology server calls
-  # tx-cache: /data/tx-cache                                         # Folder for the terminology cache
-  # language: de                                                     # Default language of messages and display names (en)
-  # sct: us                                                          # SNOMED CT edition: code or alias (intl, us, ...)
-  # unknown-codesystems-cause-errors: true                           # Unknown code system is an error (default: warning)
-  remove-text: true                                                  # Leave the narrative out of the OperationOutcome
-  # poolSize: 4                                                      # Validation engines (default: number of CPU cores)
-  # cloneEngines: false                                              # Every engine loads the packages itself (default: copies)
-  # bundleParallelism: 1                                             # Most engines per $validate-bundle (pool size)
-  # queueSize: 8                                                     # Requests that may wait for an engine (8 per engine)
-  # acquireTimeout: 10s                                              # Longest wait for a free engine, then 503 (30s)
+  # tx-server: 'https://terminology.example.org/fhir'                # Terminology server. Default: none, no terminology checks
+  # tx-log: /logs/tx.log                                             # Log of the terminology server calls. Default: none
+  # tx-cache: /data/tx-cache                                         # Terminology cache folder. Default: default-tx-cache in the temp dir
+  # language: de                                                     # Language of messages and display names. Default: en
+  # sct: us                                                          # SNOMED CT edition: code or alias (intl, us, ...). Default: intl
+  # unknown-codesystems-cause-errors: true                           # Unknown code system is an error. Default: false (a warning)
+  # strip-narrative: false                                           # Leave the narrative out of the validation. Default: true
+  # poolSize: 4                                                      # Validation engines. Default: number of CPU cores
+  # cloneEngines: false                                              # Engines 2..N are copies of the first one. Default: true
+  # bundleParallelism: 1                                             # Most engines per $validate-bundle. Default: the pool size
+  # queueSize: 8                                                     # Requests that may wait for an engine. Default: 8 per engine
+  # acquireTimeout: 10s                                              # Longest wait for a free engine, then 503. Default: 30s
 
 # OpenTelemetry (OpenTelemetry Spring Boot starter).
 # Metrics and logs are exported; traces are off until traces.exporter is set to otlp.
