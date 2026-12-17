@@ -37,13 +37,28 @@ public class FhirValidatorApplication {
         this.enginePool = initializeEnginePool();
     }
 
+    /// Whether the application runs under JUnit; terminology validation is then off, so that the
+    /// tests do not depend on a terminology server.
+    ///
+    /// The answer is worked out once, on the first call, from the call stack of the calling thread,
+    /// and is the same for every later call from any thread. The first call comes from the startup
+    /// of the application (or from the test base class), which under JUnit runs on a JUnit thread.
     public static boolean isTestMode() {
-        for (StackTraceElement s : Thread.currentThread().getStackTrace()) {
-            if (s.getClassName().contains("junit")) {
-                return true;
+        return TestMode.VALUE;
+    }
+
+    /// Initialized by the JVM on first use, exactly once and thread-safely.
+    private static final class TestMode {
+        static final boolean VALUE = calledFromJUnit();
+
+        private static boolean calledFromJUnit() {
+            for (StackTraceElement s : Thread.currentThread().getStackTrace()) {
+                if (s.getClassName().contains("junit")) {
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
     }
 
     public static void redirectStdStreamsToLog(boolean redirect) {
