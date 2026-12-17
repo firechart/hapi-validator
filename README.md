@@ -595,11 +595,14 @@ benchmark, 8 engines and 8 clients (details in [benchmark/RESULTS.md](benchmark/
 | Load                                   | IPS only | US Core only | IPS and US Core |
 |----------------------------------------|---------:|-------------:|----------------:|
 | Packages loaded, with dependencies     | 11       | 20           | 24              |
-| IPS examples, requests/s               | 749      | -            | 669             |
-| US Core examples, requests/s           | -        | 1720         | 1719            |
-| Bundle of 745 base resources, bundles/s | 12.8     | 8.8          | 7.4 - 8.4       |
-| Heap, MB                               | 463      | 869          | 912             |
-| Startup, s                             | 18       | 26           | 27              |
+| IPS examples, requests/s               | 720      | -            | 739             |
+| US Core examples, requests/s           | -        | 1870 - 1910  | 1450 - 1520     |
+| Bundle of 745 base resources, bundles/s | 10.2    | 6.9 - 8.8    | 6.7 - 8.8       |
+| Heap, MB                               | 474      | 891          | 929             |
+| Startup, s                             | 20       | 31 - 33      | 27 - 33         |
+
+Two runs of the same instance differ by up to 20 %, so only the larger differences count: the
+US Core examples are slower next to IPS, and the IPS-only instance is the lightest.
 
 These two guides share most of their dependencies, so the difference is moderate; guides with
 separate dependency trees add up.

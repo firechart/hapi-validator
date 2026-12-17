@@ -1,0 +1,26 @@
+{"pool": 1, "test": "startup", "result": {"startup_s": 27, "heap_used_mb": 791}}
+{"pool": 1, "test": "resources", "result": {"concurrency": 1, "requests": 3934, "errors": 0, "rps": 196.7, "p50_ms": 3.7, "p95_ms": 11.9, "p99_ms": 35.6}}
+{"pool": 1, "test": "resources", "result": {"concurrency": 2, "requests": 5335, "errors": 0, "rps": 266.8, "p50_ms": 5.0, "p95_ms": 19.5, "p99_ms": 59.5}}
+{"pool": 1, "test": "bundle-745", "result": {"concurrency": 1, "requests": 25, "errors": 0, "rps": 1.3, "p50_ms": 815.8, "p95_ms": 912.9, "p99_ms": 947.7}}
+{"pool": 1, "test": "after-load", "result": {"heap_used_mb": 797}}
+{"pool": 4, "test": "startup", "result": {"startup_s": 34, "heap_used_mb": 847}}
+{"pool": 4, "test": "resources", "result": {"concurrency": 1, "requests": 3999, "errors": 0, "rps": 200.0, "p50_ms": 3.6, "p95_ms": 11.8, "p99_ms": 33.8}}
+{"pool": 4, "test": "resources", "result": {"concurrency": 4, "requests": 15846, "errors": 0, "rps": 792.3, "p50_ms": 3.6, "p95_ms": 12.1, "p99_ms": 35.9}}
+{"pool": 4, "test": "resources", "result": {"concurrency": 8, "requests": 17395, "errors": 0, "rps": 869.8, "p50_ms": 6.9, "p95_ms": 19.3, "p99_ms": 45.3}}
+{"pool": 4, "test": "bundle-745", "result": {"concurrency": 1, "requests": 69, "errors": 0, "rps": 3.5, "p50_ms": 286.2, "p95_ms": 329.4, "p99_ms": 378.0}}
+{"pool": 4, "test": "bundle-745", "result": {"concurrency": 4, "requests": 75, "errors": 0, "rps": 3.8, "p50_ms": 1078.7, "p95_ms": 1176.4, "p99_ms": 1198.4}}
+{"pool": 4, "test": "after-load", "result": {"heap_used_mb": 858}}
+{"pool": 8, "test": "startup", "result": {"startup_s": 33, "heap_used_mb": 921}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 1, "requests": 4699, "errors": 0, "rps": 235.0, "p50_ms": 3.1, "p95_ms": 9.7, "p99_ms": 27.4}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 8, "requests": 29011, "errors": 0, "rps": 1450.6, "p50_ms": 3.8, "p95_ms": 13.5, "p99_ms": 41.2}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 16, "requests": 32400, "errors": 0, "rps": 1620.0, "p50_ms": 7.7, "p95_ms": 19.1, "p99_ms": 49.6}}
+{"pool": 8, "test": "bundle-745", "result": {"concurrency": 1, "requests": 119, "errors": 0, "rps": 6.0, "p50_ms": 167.6, "p95_ms": 192.2, "p99_ms": 211.2}}
+{"pool": 8, "test": "bundle-745", "result": {"concurrency": 8, "requests": 134, "errors": 0, "rps": 6.7, "p50_ms": 1237.8, "p95_ms": 1292.3, "p99_ms": 1328.8}}
+{"pool": 8, "test": "after-load", "result": {"heap_used_mb": 934}}
+{"pool": 12, "test": "startup", "result": {"startup_s": 34, "heap_used_mb": 999}}
+{"pool": 12, "test": "resources", "result": {"concurrency": 1, "requests": 3680, "errors": 0, "rps": 184.0, "p50_ms": 4.1, "p95_ms": 12.3, "p99_ms": 33.7}}
+{"pool": 12, "test": "resources", "result": {"concurrency": 12, "requests": 42154, "errors": 0, "rps": 2107.7, "p50_ms": 3.9, "p95_ms": 13.9, "p99_ms": 41.9}}
+{"pool": 12, "test": "resources", "result": {"concurrency": 24, "requests": 45741, "errors": 0, "rps": 2287.1, "p50_ms": 8.2, "p95_ms": 19.9, "p99_ms": 50.4}}
+{"pool": 12, "test": "bundle-745", "result": {"concurrency": 1, "requests": 166, "errors": 0, "rps": 8.3, "p50_ms": 118.2, "p95_ms": 138.9, "p99_ms": 147.0}}
+{"pool": 12, "test": "bundle-745", "result": {"concurrency": 12, "requests": 197, "errors": 0, "rps": 9.9, "p50_ms": 1203.1, "p95_ms": 1309.1, "p99_ms": 1358.9}}
+{"pool": 12, "test": "after-load", "result": {"heap_used_mb": 1009}}

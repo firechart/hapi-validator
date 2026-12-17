@@ -286,6 +286,144 @@ old way and the new way.
 A side effect: a resource sent on its own is no longer written out again, so the line and column
 the validator reports are those of the JSON that was sent, not of a one-line copy of it.
 
+## Version 0.1.0, 2026-12-17
+
+All of the above together, as released: cloned engines, bundle entries on free engines, the
+request JSON read once, the narrative left out. Same machine and settings, with
+`-XX:-DontCompileHugeMethods`, no terminology server
+(`benchmark/run.sh benchmark/results-v0.1.0.jsonl 1 4 8 12`; pools 4 and 8 were run twice, the
+second run is in `results-v0.1.0-run2.jsonl`).
+
+### Startup and memory
+
+| Pool size | Startup, s | Heap used, MB |
+|----------:|-----------:|--------------:|
+| 1         | 27         | 791           |
+| 4         | 34-36      | 847-860       |
+| 8         | 33         | 921-929       |
+| 12        | 34         | 999           |
+
+### Single resources
+
+| Pool size | Clients | Requests/s  | p50, ms | p95, ms   | p99, ms   |
+|----------:|--------:|------------:|--------:|----------:|----------:|
+| 1         | 1       | 197         | 3.7     | 11.9      | 35.6      |
+| 1         | 2       | 267         | 5.0     | 19.5      | 59.5      |
+| 4         | 1       | 200 / 226   | 3.3-3.6 | 9.7-11.8  | 27.4-33.8 |
+| 4         | 4       | 792 / 948   | 2.9-3.6 | 9.8-12.1  | 28.9-35.9 |
+| 4         | 8       | 870 / 1022  | 6.0-6.9 | 16.3-19.3 | 35.3-45.3 |
+| 8         | 1       | 235 / 214   | 3.1-3.4 | 9.7-11.7  | 27.4-32.7 |
+| 8         | 8       | 1451 / 1520 | 3.6-3.8 | 13.1-13.5 | 39.4-41.2 |
+| 8         | 16      | 1620 / 1651 | 7.5-7.7 | 18.7-19.1 | 48.2-49.6 |
+| 12        | 1       | 184         | 4.1     | 12.3      | 33.7      |
+| 12        | 12      | 2108        | 3.9     | 13.9      | 41.9      |
+| 12        | 24      | 2287        | 8.2     | 19.9      | 50.4      |
+
+### Bundles
+
+| Pool size | Clients | Bundles/s | Entries/s   | p50, ms     | p95, ms     |
+|----------:|--------:|----------:|------------:|------------:|------------:|
+| 1         | 1       | 1.3       | 970         | 816         | 913         |
+| 4         | 1       | 3.5 / 3.3 | 2610 / 2460 | 286 / 298   | 329 / 393   |
+| 4         | 4       | 3.8 / 3.3 | 2830 / 2460 | 1079 / 1174 | 1176 / 1503 |
+| 8         | 1       | 6.0 / 6.4 | 4470 / 4770 | 168 / 155   | 192 / 178   |
+| 8         | 8       | 6.7 / 7.0 | 4990 / 5220 | 1238 / 1148 | 1292 / 1235 |
+| 12        | 1       | 8.3       | 6180        | 118         | 139         |
+| 12        | 12      | 9.9       | 7380        | 1203        | 1309        |
+
+### One implementation guide per instance, again
+
+Pool of 8, 8 clients (`results-v0.1.0-ig-*.jsonl`; the US Core instance was run twice):
+
+| Load                        | IPS only | US Core only | Both                    |
+|-----------------------------|---------:|-------------:|------------------------:|
+| IPS examples, requests/s    | 720      | -            | 739                     |
+| US Core examples, requests/s | -       | 1907 / 1868  | 1451 / 1520             |
+| Synthetic bundle, bundles/s | 10.2     | 8.8 / 6.9    | 6.7 / 7.0 / 8.8         |
+| Synthetic bundle alone, p50, ms | 114  | 124 / 157    | 168 / 155 / 128         |
+| Heap, MB                    | 474      | 891 / 882    | 921 / 929 / 920         |
+| Startup, s                  | 20       | 31 / 33      | 33 / 33 / 27            |
+
+### Old build against new build
+
+The pool of 8 gave 1451-1520 requests/s here and 1719-1863 in the runs above, so the build before
+the last two changes (`39c7277`: the request JSON parsed several times, `remove-text`) was
+measured again on the same day, in turns with the current one, pool of 8:
+
+| Build   | 1 client, requests/s | 8 clients   | 16 clients  | Bundle alone, p50, ms | 8 bundles, bundles/s |
+|---------|---------------------:|------------:|------------:|----------------------:|---------------------:|
+| Before  | 173 / 210            | 1425 / 1474 | 1685 / 1518 | 184 / 177             | 6.4 / 6.4            |
+| Current | 202 / 208            | 1491 / 1493 | 1624 / 1631 | 170 / 170             | 6.6 / 6.7            |
+
+### Observations
+
+- The current build is not slower than the one before it; bundles are about 4 % faster, which
+  fits the time saved on the JSON (see above). The lower numbers of this section against the
+  earlier ones are therefore not a regression of the code. Both builds were slower on this day
+  than the same configuration earlier the same day (1425-1520 against 1719-1863 requests/s with
+  8 engines). The reason was not found; other work went on on the machine during these runs.
+- Numbers of one configuration differ by up to 20 % between two runs (792 and 948 requests/s
+  with 4 engines; 6.7 and 8.8 bundles/s with 8). A difference smaller than that says nothing.
+- Scaling against one client on one engine (197 requests/s): 4.0-4.8x with 4 engines, 7.4-7.7x
+  with 8, 10.7x with 12.
+- A bundle alone on an idle service: 816 ms on one engine, about 290 ms on 4, 155-168 ms on 8,
+  118 ms on 12. Under full load the bundle rate hardly grows with the clients, as the engines
+  are all busy either way.
+- One guide per instance: two results of the earlier section were not reproduced. The IPS
+  examples are as fast with both guides as with IPS alone (739 against 720; it was 669 against
+  749). The US Core examples are about 20 % slower with both guides than with US Core alone
+  (1451-1520 against 1868-1907, two runs each; it was 1719 against 1720). The bundle rates of
+  "US Core only" and "both" overlap. What holds in both series: the IPS-only instance is the
+  fastest on the bundle and needs half the memory and two thirds of the startup time.
+
+## A second machine with 8 vCPU, 2026-12-17
+
+The released image (0.1.0, default configuration: both guides, pool of 8) on a server with
+8 vCPU and 16 GB of RAM, loaded over the local network from the machine of the other
+measurements (`results-v0.1.0-remote-8vcpu.jsonl`). The processor of that server is not known.
+
+The network had to be taken out of the picture first. The link carried about 8-10 MB/s, and the
+US Core examples are 14.7 KB on average, so with them the link is full at 500-700 requests/s,
+well below what the server can do. The comparison is therefore made with the 60 smallest US
+Core examples (1.9 KB on average, 35 of them Observations), on both machines
+(`BENCH_RESOURCES`, `results-v0.1.0-local-small.jsonl`).
+
+| Small resources, pool of 8 | 12 cores / 24 threads, local client | 8 vCPU, client over the network |
+|----------------------------|------------------------------------:|--------------------------------:|
+| 1 client, requests/s       | 390                                 | 143                             |
+| 1 client, p50, ms          | 2.5                                 | 4.8                             |
+| 8 clients, requests/s      | 2772                                | 1310                            |
+| 16 clients, requests/s     | 3016                                | 2090                            |
+| 32 clients, requests/s     | -                                   | 2616                            |
+| 64 clients, requests/s     | -                                   | 2632                            |
+| 16 / 32 clients, p50, ms   | 5.1                                 | 11.4                            |
+| 16 / 64 clients, p99, ms   | 9.5                                 | 102                             |
+
+Other loads on the 8 vCPU server, for the record; both are limited by the network, not by the
+server:
+
+| Load                              | Result                          |
+|-----------------------------------|---------------------------------|
+| US Core examples, 8 / 32 clients  | 527 / 692 requests/s            |
+| Bundle of 745 entries, 1 client   | 3.3 bundles/s, p50 303 ms       |
+| Bundle of 745 entries, 8 clients  | 6.8 bundles/s, p50 1115 ms      |
+
+### Observations
+
+- The 8 vCPU server levels off at about 2630 requests/s (32 and 64 clients give the same). That
+  is 5.5 MB/s of requests, below what the link carried, so this limit is the server's.
+- Per engine the two machines are close: 329 requests/s per vCPU there, 377 per engine here
+  (3016 / 8), which makes the server 87 % of this machine per engine. The comparison favours
+  this machine: its 8 engines have 12 cores, with 4 left for HTTP, garbage collection and the
+  load generator, while the server runs 8 engines and everything else on 8 vCPU.
+- With one client the server needs about 2 ms more per request (4.8 against 2.5 ms), which is
+  the network round trip (ping 2-14 ms at the time). It takes 32 clients to load 8 engines over
+  the network, against 8-16 locally: a client waits for the network most of the time.
+- Throughput depends on the resources far more than on the machine: the same instance here does
+  about 1500 requests/s with all US Core examples and 2800-3000 with the smallest ones.
+- The bundle results say little about the server. One bundle of 1 MB takes about 100 ms to
+  upload at that link speed, and 6.8 bundles/s is 7 MB/s, about what the link carried.
+
 ## Planned measurements
 
 - Mixing heavy guides that do not share dependencies (the pair measured above shares most of
