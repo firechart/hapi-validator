@@ -1,0 +1,25 @@
+
+
+
+===============================================================================
+  FHIR VALIDATOR SERVICE
+===============================================================================
+
+
+  Before launching the app in a restricted network,
+  make sure the JKS truststore .jks file is valid
+  and contains certificates for:
+
+  - https://simplifier.net
+  - https://packages.fhir.org
+  - https://packages2.fhir.org
+  - your terminology server(s)
+
+
+
+===============================================================================
+
+
+
+
+

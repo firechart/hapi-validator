@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Project version from git, in the style of MinVer (.NET):
+    - a commit tagged vX.Y.Z[-label]          -> X.Y.Z[-label]
+    - any other commit, N commits after vX.Y.Z -> X.Y.(Z+1)-alpha.0.N
+  The version in pom.xml is only a placeholder. See
+  https://github.com/qoomon/maven-git-versioning-extension
+  To build with the pom.xml version instead, pass -Dversioning.disable=true
+-->
+<configuration xmlns="https://github.com/qoomon/maven-git-versioning-extension"
+               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+               xsi:schemaLocation="https://github.com/qoomon/maven-git-versioning-extension https://qoomon.github.io/maven-git-versioning-extension/configuration-9.4.0.xsd">
+
+    <!-- Only release tags count when looking for the latest version -->
+    <describeTagPattern><![CDATA[v\d+\.\d+\.\d+.*]]></describeTagPattern>
+
+    <refs considerTagsOnBranches="true">
+        <!-- Release: the commit carries a version tag -->
+        <ref type="tag">
+            <pattern><![CDATA[v(?<version>\d+\.\d+\.\d+.*)]]></pattern>
+            <version>${ref.version}</version>
+        </ref>
+        <!-- Any branch: next patch version as a pre-release, with the commit height -->
+        <ref type="branch">
+            <pattern>.+</pattern>
+            <version>${describe.tag.version.major}.${describe.tag.version.minor}.${describe.tag.version.patch.next}-alpha.0.${describe.distance}</version>
+        </ref>
+    </refs>
+
+    <!-- Detached HEAD without branch or tag information -->
+    <rev>
+        <version>${describe.tag.version.major}.${describe.tag.version.minor}.${describe.tag.version.patch.next}-alpha.0.${describe.distance}</version>
+    </rev>
+</configuration>

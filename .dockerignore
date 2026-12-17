@@ -1,0 +1,3 @@
+# Only the built application JAR is needed in the build context
+*
+!target/validator-service-*.jar

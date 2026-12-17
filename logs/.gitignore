@@ -1,0 +1,3 @@
+# Application logs (see logback.xml): current and rolled-over files
+*.log
+*.log.gz

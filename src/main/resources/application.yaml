@@ -1,0 +1,39 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: validator-service
+
+validator:
+  sv: '4.0.1'
+  ig:
+    - 'hl7.fhir.uv.ips#2.0.1'
+    - 'hl7.fhir.us.core#9.0.0'
+
+  # tx-server: 'https://terminology.example.org/fhir'
+  # tx-log: /logs/tx.log
+  locale: en
+  remove-text: true
+  # If not set, the number of validation engines equals to the number of vCPU
+  poolSize: 1
+
+# OpenTelemetry (OpenTelemetry Spring Boot starter).
+# Only metrics and logs are exported; traces are disabled.
+otel:
+  service:
+    name: validator-service
+  resource:
+    attributes:
+      service.instance.id: validator-service
+  exporter:
+    otlp:
+      endpoint: 'http://otel-collector.example.org:4318'
+      protocol: 'http/protobuf'
+  traces:
+    exporter: none # none | otlp
+  metrics:
+    exporter: otlp # none | otlp
+  logs:
+    exporter: otlp # none | otlp
+

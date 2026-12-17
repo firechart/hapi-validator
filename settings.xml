@@ -1,0 +1,12 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0
+                              https://maven.apache.org/xsd/settings-1.0.0.xsd">
+    <!--
+      Intentionally proxy-free. Do NOT commit proxy credentials here.
+      Configure the proxy in your user-level ~/.m2/settings.xml (not tracked by git),
+      with BOTH an http and an https <proxy> entry so https://repo.maven.apache.org
+      is proxied. For CI/Docker, mount or generate a settings.xml with credentials
+      from secrets/environment variables instead of baking them into the image.
+    -->
+</settings>

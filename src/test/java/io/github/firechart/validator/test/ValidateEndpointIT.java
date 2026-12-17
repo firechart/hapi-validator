@@ -1,0 +1,274 @@
+package io.github.firechart.validator.test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.firechart.validator.FhirOperations;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.client.EntityExchangeResult;
+import org.springframework.test.web.servlet.client.RestTestClient;
+
+/// HTTP-layer tests for {@link io.github.firechart.validator.FhirValidationController}: the `$validate`
+/// routes at all levels, `$validate-bundle`, `Parameters`-wrapped request bodies, the resourceType
+/// mismatch check, error responses (always an OperationOutcome), and the `/metadata` and
+/// `/OperationDefinition` resources that describe the operations. {@link IntegrationIT} exercises
+/// {@code FhirValidator}/{@code FhirUtil} directly instead.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureRestTestClient
+@Slf4j
+class ValidateEndpointIT {
+
+    @Autowired
+    RestTestClient client;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static byte[] loadPatient() throws Exception {
+        return Files.readAllBytes(Paths.get("src/test/resources/fhir/us-core/Patient-example.json"));
+    }
+
+    private ResponseEntity<String> post(String path, byte[] body) {
+        return toResponseEntity(client.post()
+                .uri(path)
+                .contentType(MediaType.parseMediaType("application/fhir+json"))
+                .body(body)
+                .exchange()
+                .returnResult(String.class));
+    }
+
+    private ResponseEntity<String> get(String path) {
+        return toResponseEntity(client.get().uri(path).exchange().returnResult(String.class));
+    }
+
+    /// Asserts that an error response is an OperationOutcome and returns its first diagnostics text.
+    private static String errorDiagnostics(ResponseEntity<String> response) throws Exception {
+        assertEquals(
+                MediaType.parseMediaType("application/fhir+json"),
+                response.getHeaders().getContentType(),
+                "errors must be reported as FHIR JSON");
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+        return outcome.get("issue").get(0).get("diagnostics").asText();
+    }
+
+    private static ResponseEntity<String> toResponseEntity(EntityExchangeResult<String> result) {
+        return ResponseEntity.status(result.getStatus())
+                .headers(result.getResponseHeaders())
+                .body(result.getResponseBody());
+    }
+
+    @Test
+    void typeLevel_matchingResourceType_returnsOutcome() throws Exception {
+        var response = post("/Patient/$validate", loadPatient());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void typeLevel_mismatchedResourceType_returns400WithClearMessage() throws Exception {
+        var response = post("/Observation/$validate", loadPatient());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        var detail = errorDiagnostics(response);
+        assertTrue(
+                detail.contains("Resource type mismatch"), "expected a resource type mismatch message, got: " + detail);
+        assertTrue(
+                detail.contains("Observation") && detail.contains("Patient"), "expected both type names in: " + detail);
+    }
+
+    @Test
+    void instanceLevel_withBody_returnsOutcome() throws Exception {
+        var response = post("/Patient/example/$validate", loadPatient());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void systemLevel_parametersWrappedResource_isUnwrappedAndValidated() throws Exception {
+        var patientJson = new String(loadPatient(), StandardCharsets.UTF_8);
+        var parametersJson = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": %s }
+                  ]
+                }
+                """.formatted(patientJson);
+
+        var response = post("/$validate", parametersJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void typeLevel_parametersWithoutResourcePart_returns400() throws Exception {
+        var parametersJson = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "mode", "valueCode": "create" }
+                  ]
+                }
+                """;
+        var response = post("/Patient/$validate", parametersJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(errorDiagnostics(response).contains("resource"));
+    }
+
+    @Test
+    void typeLevel_parametersWithModeAndProfile_doesNotBreakValidation() throws Exception {
+        var patientJson = new String(loadPatient(), StandardCharsets.UTF_8);
+        var parametersJson = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": %s },
+                    { "name": "mode", "valueCode": "update" },
+                    { "name": "profile", "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Patient" }
+                  ]
+                }
+                """.formatted(patientJson);
+
+        var response = post("/Patient/$validate", parametersJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void nonStandardValidate_stillWorksUnchanged() throws Exception {
+        var response = post("/$validate", loadPatient());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void validateResource_blazeExternalValidatorContract_returnsOutcome() throws Exception {
+        var response = post("/validateResource", loadPatient());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var outcome = MAPPER.readTree(response.getBody());
+        assertEquals("OperationOutcome", outcome.get("resourceType").asText());
+    }
+
+    @Test
+    void typeLevel_parametersWithTxAndLevel_areAccepted() throws Exception {
+        var patientJson = new String(loadPatient(), StandardCharsets.UTF_8);
+        var parametersJson = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": %s },
+                    { "name": "tx", "valueBoolean": false },
+                    { "name": "level", "valueCode": "error" }
+                  ]
+                }
+                """.formatted(patientJson);
+
+        var response = post("/Patient/$validate", parametersJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(
+                "OperationOutcome",
+                MAPPER.readTree(response.getBody()).get("resourceType").asText());
+    }
+
+    @Test
+    void validateBundle_parametersWrappedBundle_returnsBatchResponse() throws Exception {
+        var parametersJson = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": {
+                        "resourceType": "Bundle", "type": "batch",
+                        "entry": [ { "fullUrl": "urn:uuid:1", "resource": { "resourceType": "Patient" } } ] } },
+                    { "name": "tx", "valueBoolean": false }
+                  ]
+                }
+                """;
+
+        var response = post("/$validate-bundle", parametersJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var bundle = MAPPER.readTree(response.getBody());
+        assertEquals("batch-response", bundle.get("type").asText());
+        assertEquals(1, bundle.get("entry").size());
+    }
+
+    @Test
+    void unknownPath_returns404OperationOutcome() throws Exception {
+        var response = get("/no-such-endpoint");
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        errorDiagnostics(response);
+    }
+
+    @Test
+    void metadata_declaresOwnOperationDefinitions() throws Exception {
+        var response = get("/metadata");
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var cs = MAPPER.readTree(response.getBody());
+        assertEquals("CapabilityStatement", cs.get("resourceType").asText());
+
+        var rest = cs.get("rest").get(0);
+        assertEquals(FhirOperations.VALIDATE_URL, operationDefinition(rest, "validate"));
+        assertEquals(FhirOperations.VALIDATE_BUNDLE_URL, operationDefinition(rest, "validate-bundle"));
+
+        var types = new java.util.ArrayList<String>();
+        rest.get("resource").forEach(r -> {
+            types.add(r.get("type").asText());
+            assertEquals(FhirOperations.VALIDATE_URL, operationDefinition(r, "validate"));
+        });
+        assertTrue(types.contains("Patient"), "expected concrete resource types, e.g. Patient");
+        assertFalse(types.contains("Resource"), "abstract types must not be listed");
+
+        // One versioned canonical per configured guide (IPS and US Core in application.yaml).
+        var guides = new java.util.ArrayList<String>();
+        cs.get("implementationGuide").forEach(g -> guides.add(g.asText()));
+        log.info("implementationGuide: {}", guides);
+        assertEquals(2, guides.size(), "expected the configured guides only, got " + guides);
+        assertTrue(guides.stream().anyMatch(g -> g.startsWith("http://hl7.org/fhir/us/core/ImplementationGuide/")));
+        assertTrue(guides.stream().allMatch(g -> g.contains("|")), "canonicals must be versioned: " + guides);
+    }
+
+    @Test
+    void operationDefinition_validate_isServedAndMatchesCapabilities() throws Exception {
+        var response = get("/OperationDefinition/validate");
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var od = MAPPER.readTree(response.getBody());
+        assertEquals("OperationDefinition", od.get("resourceType").asText());
+        assertEquals(FhirOperations.VALIDATE_URL, od.get("url").asText());
+        assertEquals("validate", od.get("code").asText());
+        assertTrue(od.get("system").asBoolean()
+                && od.get("type").asBoolean()
+                && od.get("instance").asBoolean());
+    }
+
+    @Test
+    void operationDefinition_unknown_returns404OperationOutcome() throws Exception {
+        var response = get("/OperationDefinition/does-not-exist");
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertTrue(errorDiagnostics(response).contains("does-not-exist"));
+    }
+
+    private static String operationDefinition(JsonNode node, String operationName) {
+        for (var op : node.get("operation")) {
+            if (operationName.equals(op.get("name").asText())) {
+                return op.get("definition").asText();
+            }
+        }
+        throw new AssertionError("operation '" + operationName + "' not declared");
+    }
+}

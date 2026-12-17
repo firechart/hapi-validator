@@ -1,0 +1,12 @@
+# Normalize line endings to LF for all text files, in the repository and in the working tree
+* text=auto eol=lf
+
+# Binary files
+*.jar binary
+*.jks binary
+*.p12 binary
+*.gz  binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.ico binary
