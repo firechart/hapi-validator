@@ -10,6 +10,9 @@ public class FhirEntryLax {
     // FHIR Bundle entry resource as a string encoded as UTF-8 byte array
     byte[] resourceByteArray;
 
+    // The resourceType of that resource, null if it has none
+    String resourceType;
+
     // Entry full URL, if any
     String fullUrl;
 

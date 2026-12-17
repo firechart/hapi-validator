@@ -129,10 +129,27 @@ public class FhirValidator {
     public FhirValidationResult validateBundle(
             byte[] requestBundle, FhirValidatorConfiguration configuration, FhirValidationRequestOptions options)
             throws Exception {
+        if (requestBundle == null || requestBundle.length == 0) {
+            throw new IllegalArgumentException("Bundle cannot be null");
+        }
+        return validateBundle(FhirUtil.splitBundle(requestBundle), requestBundle.length, configuration, options);
+    }
+
+    /// Validates the entries of a Bundle that has been split already (see
+    /// {@link FhirUtil#splitBundle}): all the work on the JSON of the request is done by then, so
+    /// none of it happens while an engine is held.
+    ///
+    /// @param requestSize the size of the Bundle in bytes, for the telemetry
+    public FhirValidationResult validateBundle(
+            List<FhirEntryLax> entries,
+            int requestSize,
+            FhirValidatorConfiguration configuration,
+            FhirValidationRequestOptions options)
+            throws Exception {
         var sv = configuration.getSv();
 
         if (VersionUtilities.isR4Ver(sv)) {
-            return validateBundleR4Lax(requestBundle, configuration, options);
+            return validateBundleR4Lax(entries, requestSize, configuration, options);
         } else {
             throw new UnsupportedOperationException("Unsupported FHIR version: " + sv);
         }
@@ -179,15 +196,12 @@ public class FhirValidator {
     /// The number of entries in the request Bundle should be equal to the
     /// number of entries in the response Bundle.
     private FhirValidationResult validateBundleR4Lax(
-            byte[] requestBundle, FhirValidatorConfiguration configuration, FhirValidationRequestOptions options)
+            List<FhirEntryLax> entries,
+            int requestSize,
+            FhirValidatorConfiguration configuration,
+            FhirValidationRequestOptions options)
             throws Exception {
 
-        // Checks
-        if (requestBundle == null || requestBundle.length == 0) {
-            throw new IllegalArgumentException("Bundle cannot be null");
-        }
-
-        var entries = FhirUtil.splitBundle(requestBundle);
         boolean removeText = configuration.removeText != null && configuration.removeText;
         // One slot per entry: workers write only the slots of the entries they took, so the response
         // keeps the order of the request without any locking.
@@ -198,7 +212,7 @@ public class FhirValidator {
         maxEngines = Math.min(maxEngines, entries.size() / MIN_ENTRIES_PER_ENGINE);
 
         long start = System.nanoTime();
-        var bundleSpan = telemetry.startBundle(entries.size(), requestBundle.length, !options.disableTerminology);
+        var bundleSpan = telemetry.startBundle(entries.size(), requestSize, !options.disableTerminology);
         Throwable failure = null;
         var helpers = new ArrayList<Thread>();
         try (var scope = bundleSpan.makeCurrent()) {
@@ -336,8 +350,8 @@ public class FhirValidator {
             FhirValidationRequestOptions options) {
         var messages = new ArrayList<ValidationMessage>();
         var bytes = entry.resourceByteArray;
-        int size = bytes != null ? bytes.length : 0;
-        var resourceType = bytes != null ? FhirUtil.peekResourceType(bytes) : null;
+        int size = bytes.length;
+        var resourceType = entry.resourceType;
         boolean terminology = !options.disableTerminology;
 
         long start = System.nanoTime();
@@ -351,10 +365,9 @@ public class FhirValidator {
         boolean isValid = true;
         boolean failed = false;
         try (var scope = span.makeCurrent()) {
-            // Strip narrative before parsing: HAPI XHTML-parses text.div during the load
-            // phase under ValidationPolicy.EVERYTHING; removing it cuts that cost entirely.
-            var inputBytes = FhirUtil.stripNarrative(bytes);
-            validator.validate(null, messages, new ByteArrayInputStream(inputBytes), FhirFormat.JSON, profiles);
+            // The bytes are ready for the validator (no narrative, see FhirUtil.splitBundle): nothing
+            // is done to the JSON while the engine is held, except by the validator itself.
+            validator.validate(null, messages, new ByteArrayInputStream(bytes), FhirFormat.JSON, profiles);
             ooR4 = messagesToR4Outcome(messages);
             for (var message : messages) {
                 if (message.isError()) {
@@ -411,6 +424,26 @@ public class FhirValidator {
     public FhirValidationResult validateBytes(
             byte[] resourceBytes, FhirValidatorConfiguration configuration, FhirValidationRequestOptions options)
             throws Exception {
+        FhirUtil.PreparedResource resource;
+        try {
+            resource = FhirUtil.prepareResource(resourceBytes);
+        } catch (IOException e) {
+            // Not JSON: the validator gets it as it is and reports what is wrong with it.
+            resource = new FhirUtil.PreparedResource(resourceBytes, null);
+        }
+        return validateResource(resource, configuration, options);
+    }
+
+    /// Validates a resource that has been prepared already (see {@link FhirUtil#prepareResource}):
+    /// all the work on the JSON of the request is done by then, so none of it happens while an
+    /// engine is held.
+    public FhirValidationResult validateResource(
+            FhirUtil.PreparedResource resource,
+            FhirValidatorConfiguration configuration,
+            FhirValidationRequestOptions options)
+            throws Exception {
+        var resourceBytes = resource.bytes();
+        var resourceType = resource.resourceType();
         var engine = acquire(ValidationTelemetry.OPERATION_VALIDATE);
         try {
             var validator = configure(engine, options);
@@ -419,7 +452,6 @@ public class FhirValidator {
             var parserR4 = new JsonParser();
             parserR4.setOutputStyle(IParser.OutputStyle.NORMAL);
 
-            var resourceType = FhirUtil.peekResourceType(resourceBytes);
             boolean terminology = !options.disableTerminology;
             long start = System.nanoTime();
             var startInstant = Instant.now();
@@ -428,11 +460,10 @@ public class FhirValidator {
             var outcome = "valid";
             var messages = new ArrayList<ValidationMessage>();
             try (var scope = span.makeCurrent()) {
-                var inputBytes = FhirUtil.stripNarrative(resourceBytes);
                 validator.validate(
                         null,
                         messages,
-                        new ByteArrayInputStream(inputBytes),
+                        new ByteArrayInputStream(resourceBytes),
                         FhirFormat.JSON,
                         engine.asSdList(options.profileList));
                 boolean removeText = configuration.getRemoveText() != null && configuration.getRemoveText();

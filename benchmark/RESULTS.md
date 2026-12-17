@@ -254,6 +254,38 @@ phase), 1 engine for 170, 2-4 engines for 51 (the 8-client phase).
 - The response is identical to that of one engine (integration test
   `validateBundle_onSeveralEngines_givesTheSameResponseAsOnOne`).
 
+## Request JSON read once, 2026-12-17
+
+Before, the JSON of a request was parsed into a tree up to four times before the validator
+parsed it once more: to tell a resource from a `Parameters` wrapper, twice to read the resource
+type, and once to take the narrative out (after which it was written out again). The last two
+happened while the request held an engine. A Bundle was parsed twice as a whole, and every entry
+was written out, parsed twice and written out again.
+
+Now a request is read in one streaming pass before an engine is taken: the pass finds the
+resource type and the place of the narrative, and the narrative is overwritten with spaces in a
+copy of the bytes. A Bundle is split in one pass into slices of its own bytes. A tree is built
+only for a `Parameters` body.
+
+Time spent on the JSON of a request outside the validator, one thread, warmed up (a loop in a
+unit test, not `run.sh`):
+
+| Input                                         | Before  | After   |
+|-----------------------------------------------|---------|---------|
+| Resource (274 examples, 13 KB on average)     | 90 µs   | 11 µs   |
+| Bundle (10 synthetic records, 1.7 MB average) | 23.5 ms | 2.9 ms  |
+
+Next to the validation itself this is small: about 2 % of the 4.6 ms a resource takes on one
+engine, about 3 % of the 700 ms of a Bundle on one engine. Throughput was not measured again:
+the difference is well below the spread between two runs of the same build.
+
+Checked on the 274 example resources and the 12,426 entries of the synthetic Bundles: the
+validator gives the same 23,380 messages (level, type, path and text) for the input prepared the
+old way and the new way.
+
+A side effect: a resource sent on its own is no longer written out again, so the line and column
+the validator reports are those of the JSON that was sent, not of a one-line copy of it.
+
 ## Planned measurements
 
 - Mixing heavy guides that do not share dependencies (the pair measured above shares most of

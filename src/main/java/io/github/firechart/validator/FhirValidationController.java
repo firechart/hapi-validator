@@ -152,7 +152,7 @@ public class FhirValidationController {
         }
 
         if (expectedResourceType != null) {
-            var actualResourceType = FhirUtil.peekResourceType(parsed.resourceBytes);
+            var actualResourceType = parsed.resourceType;
             if (actualResourceType != null && !expectedResourceType.equals(actualResourceType)) {
                 throw new IllegalArgumentException("Resource type mismatch: the URL specifies '" + expectedResourceType
                         + "' but the submitted resource has resourceType '" + actualResourceType + "'.");
@@ -174,7 +174,8 @@ public class FhirValidationController {
         }
         options.mode = parsed.mode;
 
-        var result = validator.validateBytes(parsed.resourceBytes, configuration, options);
+        var resource = new FhirUtil.PreparedResource(parsed.resourceBytes, parsed.resourceType);
+        var result = validator.validateResource(resource, configuration, options);
         return ResponseEntity.ok().contentType(FhirExceptionHandler.FHIR_JSON).body(result.resourceBytes);
     }
 
@@ -596,13 +597,14 @@ public class FhirValidationController {
             throws Exception {
         log.debug("FhirValidationController::validateBundle called");
         try (var admission = enginePool.admit()) {
-            var parsed = FhirUtil.parseValidateRequestBody(readLimited(request));
-            if (parsed.resourceBytes == null) {
+            var body = readLimited(request);
+            var parsed = FhirUtil.parseValidateBundleRequestBody(body);
+            if (parsed.entries == null) {
                 throw new IllegalArgumentException(
                         "The request body did not contain a 'resource' parameter with the Bundle to validate.");
             }
             var options = requestOptions(tx, parsed.tx, level, parsed.level, language, parsed.language);
-            var result = validator.validateBundle(parsed.resourceBytes, configuration, options);
+            var result = validator.validateBundle(parsed.entries, body.length, configuration, options);
             return ResponseEntity.ok()
                     .contentType(FhirExceptionHandler.FHIR_JSON)
                     .body(result.resourceBytes);
