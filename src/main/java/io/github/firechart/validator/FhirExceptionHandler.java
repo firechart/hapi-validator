@@ -35,9 +35,16 @@ public class FhirExceptionHandler {
     /// Seconds a client is asked to wait before it retries a request rejected for overload.
     public static final int RETRY_AFTER_SECONDS = 5;
 
+    private final ValidationTelemetry telemetry;
+
+    public FhirExceptionHandler(ValidationTelemetry telemetry) {
+        this.telemetry = telemetry;
+    }
+
     @ExceptionHandler(PoolBusyException.class)
     public ResponseEntity<byte[]> handleBusy(PoolBusyException ex) {
         log.warn("Request rejected: {}", ex.getMessage());
+        telemetry.rejected(ex.getReason());
         var response = outcome(HttpStatus.SERVICE_UNAVAILABLE, IssueType.THROTTLED, ex.getMessage());
         return ResponseEntity.status(response.getStatusCode())
                 .headers(response.getHeaders())

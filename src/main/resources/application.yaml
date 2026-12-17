@@ -25,7 +25,8 @@ validator:
   acquireTimeout: 30s                                                # Longest wait for a free engine, then 503
 
 # OpenTelemetry (OpenTelemetry Spring Boot starter).
-# Only metrics and logs are exported; traces are disabled.
+# Metrics and logs are exported; traces are off until traces.exporter is set to otlp.
+# The traces and metrics of the validation are described in README, section Observability.
 otel:
   # sdk:
   #   disabled: true                                                 # Turns OpenTelemetry off completely

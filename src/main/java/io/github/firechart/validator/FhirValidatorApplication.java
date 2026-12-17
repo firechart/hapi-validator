@@ -1,5 +1,6 @@
 package io.github.firechart.validator;
 
+import io.opentelemetry.api.OpenTelemetry;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
@@ -146,6 +147,15 @@ public class FhirValidatorApplication {
     @Bean
     public ValidationEnginePool validationEnginePool() {
         return enginePool;
+    }
+
+    /// Traces and metrics of the validation. The starter provides the {@link OpenTelemetry} bean;
+    /// with {@code otel.sdk.disabled=true} it is a no-op.
+    @Bean
+    public ValidationTelemetry validationTelemetry(OpenTelemetry openTelemetry, ValidationEnginePool pool) {
+        var telemetry = new ValidationTelemetry(openTelemetry);
+        telemetry.observe(openTelemetry, pool);
+        return telemetry;
     }
 
     private ValidationEngine createValidationEngine(ILoggingService loggingService, String fhirVersion, boolean withTx)

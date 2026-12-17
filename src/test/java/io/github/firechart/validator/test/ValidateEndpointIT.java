@@ -305,6 +305,28 @@ class ValidateEndpointIT {
         assertEquals(HttpStatus.OK, post("/$validate", loadPatient()).getStatusCode());
     }
 
+    @Test
+    void requestId_isEchoedOrGenerated() throws Exception {
+        var echoed = toResponseEntity(client.post()
+                .uri("/$validate")
+                .contentType(MediaType.parseMediaType("application/fhir+json"))
+                .header("X-Request-Id", "client-id-42")
+                .body(loadPatient())
+                .exchange()
+                .returnResult(String.class));
+        assertEquals("client-id-42", echoed.getHeaders().getFirst("X-Request-Id"));
+
+        var generated = post("/$validate", loadPatient()).getHeaders().getFirst("X-Request-Id");
+        assertTrue(generated != null && generated.length() == 36, "expected a generated UUID, got: " + generated);
+
+        var replaced = toResponseEntity(client.get()
+                .uri("/metadata")
+                .header("X-Request-Id", "not acceptable <id>")
+                .exchange()
+                .returnResult(String.class));
+        assertFalse("not acceptable <id>".equals(replaced.getHeaders().getFirst("X-Request-Id")));
+    }
+
     private static final String INVALID_PATIENT = """
             { "resourceType": "Patient", "gender": "no-such-gender", "birthDate": "not-a-date" }
             """;

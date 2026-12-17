@@ -15,6 +15,7 @@ engine, built for throughput.
 - [Operations](#operations)
 - [Configuration](#configuration)
 - [Fetching FHIR packages (proxy and truststore)](#fetching-fhir-packages-proxy-and-truststore)
+- [Observability](#observability)
 - [Docker](#docker)
 - [Recommendations](#recommendations)
 - [Development](#development)
@@ -205,6 +206,108 @@ The truststore needs the certificates for:
 
 The startup log shows the packages as they are fetched. If the service reports `fetch failed` and
 exits, put the missing packages into the package cache by hand.
+
+## Observability
+
+The service has built-in OpenTelemetry support and exports traces, metrics and logs over OTLP
+to any compatible backend:
+
+- **traces** show where the time of a request goes: waiting for an engine, parsing, validation,
+  and every single call to the terminology server; a bundle becomes a tree of its entries;
+- **metrics** give the same picture in aggregate: duration of validation by phase, with and
+  without terminology, the load of the engine pool, rejected requests;
+- **logs** carry the trace id and the request id on every line, so a log line leads to its trace
+  and back.
+
+![Trace of a $validate request: the server span, the wait for an engine, the validation of an
+Observation, its parsing and six calls to the terminology server, the last of which takes 3.4 of
+the 4.1 seconds](./static/trace-validate.png)
+
+*A `$validate` request with terminology validation. Nearly all of its 4.1 s is one slow
+`$validate-code` call to the terminology server.*
+
+The export is configured with the standard `otel.*` properties:
+
+```yaml
+otel:
+  exporter:
+    otlp:
+      endpoint: 'https://otel-collector.example.org'   # OTLP over HTTP
+      protocol: 'http/protobuf'
+  traces:
+    exporter: otlp    # none in the bundled application.yaml
+  metrics:
+    exporter: otlp
+  logs:
+    exporter: otlp
+```
+
+`otel.sdk.disabled=true` turns everything off. In the bundled `application.yaml` metrics and
+logs are exported and traces are not; set `otel.traces.exporter` to `otlp` to get the traces.
+The exporter does not follow redirects, so give the endpoint with its final scheme (`https://`
+if the collector redirects from `http://`).
+
+### Request identifier
+
+Every request has an identifier: the value of the `X-Request-Id` request header, or a generated
+UUID when the header is missing or malformed. It is returned in the `X-Request-Id` response
+header, written to every log line of the request together with the trace id
+(`[<trace_id> <request_id>]`), and set on the server span as `validator.request.id`. The W3C
+`traceparent` header of the client is honoured, so the trace continues the trace of the caller.
+
+### Traces
+
+```
+POST /$validate                        server span
+  validator.engine.acquire             waiting for a free engine
+  validator.resource Patient           one resource, start to finish
+    validator.parse                    JSON to the element model
+    terminology POST $validate-code    one span per HTTP call to the terminology server
+
+POST /$validate-bundle
+  validator.bundle
+    validator.engine.acquire
+    validator.bundle.worker            one per engine that works on the bundle
+      validator.resource Patient       one per entry, with the same children as above
+```
+
+A `validator.resource` span carries the resource type, its size, the outcome (`valid`,
+`invalid`, `failed`), the number of errors and warnings, and where the time went:
+`validator.time.parse_ms`, `validator.time.terminology_ms`, `validator.time.fhirpath_ms` and
+`validator.time.without_terminology_ms`. For a bundle entry it also has the index and the
+`fullUrl` of the entry. A bundle produces one span per entry, so sample the traces if you
+validate large bundles all the time (`otel.traces.sampler`).
+
+Terminology spans have the URL without its query string, the HTTP status and the duration.
+Answers that come from the terminology cache make no HTTP call and no span; their time still
+counts as terminology time of the resource.
+
+### Metrics
+
+| Metric | Unit | Attributes | Meaning |
+|--------|------|------------|---------|
+| `validator.resource.duration` | s | operation, resource type, terminology, outcome | Validation of one resource: a `$validate` request or one bundle entry. |
+| `validator.resource.phase.duration` | s | operation, terminology, phase | The same time split into `parse`, `terminology` and `validation` (the rest). The three add up to the duration. |
+| `validator.resource.size` | By | operation | Size of the validated resource. |
+| `validator.bundle.duration` | s | terminology | Validation of all entries of a bundle. |
+| `validator.bundle.entries` | entries | | Entries per bundle. |
+| `validator.bundle.engines` | engines | | Engines that worked on a bundle. |
+| `validator.terminology.request.duration` | s | HTTP method, terminology operation, server, outcome | One HTTP call to the terminology server. |
+| `validator.pool.acquire.duration` | s | operation | Wait for a free engine. |
+| `validator.pool.engines` | engines | state (`busy`, `idle`) | Engines of the pool by state. |
+| `validator.pool.waiting` | requests | | Requests waiting for an engine. |
+| `validator.pool.requests` | requests | | Requests inside the service; the limit is pool size + queue size. |
+| `validator.pool.rejected` | requests | reason (`queue_full`, `acquire_timeout`) | Requests answered with 503. |
+
+The attribute `validator.terminology` tells whether terminology validation was on for the
+request, so the same metric shows validation with and without the terminology server. The HTTP
+server metrics (`http.server.request.duration`) come from the OpenTelemetry Spring Boot starter.
+
+To see what the terminology server costs: compare `validator.resource.phase.duration` for
+`phase=terminology` with the other phases, and `validator.terminology.request.duration` with
+the response times the terminology server reports itself. A validation engine is held for the
+whole validation, calls to the terminology server included, so the throughput of the service
+cannot exceed pool size / time per resource.
 
 ## Docker
 

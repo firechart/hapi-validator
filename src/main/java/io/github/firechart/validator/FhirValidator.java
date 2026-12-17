@@ -1,7 +1,9 @@
 package io.github.firechart.validator;
 
+import io.opentelemetry.context.Context;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +20,8 @@ import org.hl7.fhir.utilities.VersionUtilities;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
 import org.hl7.fhir.validation.ValidationEngine;
 import org.hl7.fhir.validation.instance.InstanceValidator;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /// Performs FHIR validation by acquiring a {@link ValidationEngine} from the pool for each
@@ -33,9 +37,36 @@ import org.springframework.stereotype.Component;
 public class FhirValidator {
 
     private final ValidationEnginePool enginePool;
+    private final ValidationTelemetry telemetry;
 
+    /// A validator without telemetry.
     public FhirValidator(ValidationEnginePool enginePool) {
+        this(enginePool, ValidationTelemetry.noop());
+    }
+
+    @Autowired
+    public FhirValidator(ValidationEnginePool enginePool, ValidationTelemetry telemetry) {
         this.enginePool = enginePool;
+        this.telemetry = telemetry;
+    }
+
+    /// Waits for an engine; the wait is a span of its own and goes into the acquire metric.
+    private ValidationEngine acquire(String operation) throws InterruptedException {
+        long start = System.nanoTime();
+        var span = telemetry.startAcquire();
+        Throwable failure = null;
+        try {
+            return enginePool.acquire();
+        } catch (InterruptedException | RuntimeException e) {
+            failure = e;
+            throw e;
+        } finally {
+            telemetry.endAcquire(span, start, operation, failure);
+        }
+    }
+
+    private static long count(List<ValidationMessage> messages, ValidationMessage.IssueSeverity severity) {
+        return messages.stream().filter(m -> m.getLevel() == severity).count();
     }
 
     ///  Should be in sync with org.hl7.fhir.validation.ValidatorUtils
@@ -166,60 +197,91 @@ public class FhirValidator {
         int maxEngines = configuration.bundleParallelism != null ? configuration.bundleParallelism : enginePool.size();
         maxEngines = Math.min(maxEngines, entries.size() / MIN_ENTRIES_PER_ENGINE);
 
+        long start = System.nanoTime();
+        var bundleSpan = telemetry.startBundle(entries.size(), requestBundle.length, !options.disableTerminology);
+        Throwable failure = null;
         var helpers = new ArrayList<Thread>();
-        var engine = enginePool.acquire();
-        try {
-            // Helpers take only engines that are free right now, and give them back as soon as
-            // another request waits (see validateEntries): a bundle speeds up on an idle service
-            // and falls back to one engine on a busy one.
-            for (int i = 1; i < maxEngines; i++) {
-                var helperEngine = enginePool.tryAcquire();
-                if (helperEngine == null) break;
-                helpers.add(Thread.ofVirtual().name("bundle-helper-" + i).start(() -> {
-                    try {
-                        validateEntries(helperEngine, options, entries, responseEntries, nextEntry, removeText, true);
-                    } catch (Throwable t) {
-                        // The entries this helper did not finish are validated below.
-                        log.warn("FhirValidator::validateBundleR4Lax - helper stopped: {}", String.valueOf(t));
-                    } finally {
-                        enginePool.release(helperEngine);
-                    }
-                }));
-            }
-
-            String times;
+        try (var scope = bundleSpan.makeCurrent()) {
+            var engine = acquire(ValidationTelemetry.OPERATION_VALIDATE_BUNDLE);
             try {
-                times = validateEntries(engine, options, entries, responseEntries, nextEntry, removeText, false);
+                // Workers on other threads continue the trace and the log context of this request.
+                var traceContext = Context.current();
+                var logContext = MDC.getCopyOfContextMap();
+
+                // Helpers take only engines that are free right now, and give them back as soon as
+                // another request waits (see validateEntries): a bundle speeds up on an idle service
+                // and falls back to one engine on a busy one.
+                for (int i = 1; i < maxEngines; i++) {
+                    var helperEngine = enginePool.tryAcquire();
+                    if (helperEngine == null) break;
+                    helpers.add(Thread.ofVirtual().name("bundle-helper-" + i).start(() -> {
+                        if (logContext != null) MDC.setContextMap(logContext);
+                        try {
+                            validateEntries(
+                                    helperEngine,
+                                    options,
+                                    entries,
+                                    responseEntries,
+                                    nextEntry,
+                                    removeText,
+                                    traceContext,
+                                    true);
+                        } catch (Throwable t) {
+                            // The entries this helper did not finish are validated below.
+                            log.warn("FhirValidator::validateBundleR4Lax - helper stopped: {}", String.valueOf(t));
+                        } finally {
+                            enginePool.release(helperEngine);
+                            MDC.clear();
+                        }
+                    }));
+                }
+
+                String times;
+                try {
+                    times = validateEntries(
+                            engine, options, entries, responseEntries, nextEntry, removeText, traceContext, false);
+                } finally {
+                    for (var helper : helpers) {
+                        joinUninterruptibly(helper);
+                    }
+                }
+                // Entries that a failed helper took and did not finish.
+                for (int i = 0; i < responseEntries.length; i++) {
+                    if (responseEntries[i] == null) {
+                        var validator = configure(engine, options);
+                        responseEntries[i] = validateEntry(
+                                validator,
+                                entries.get(i),
+                                i,
+                                engine.asSdList(options.profileList),
+                                removeText,
+                                options);
+                    }
+                }
+
+                log.info(
+                        "FhirValidator::validateBundleR4Lax - {} entries, {} engine(s), {}",
+                        entries.size(),
+                        helpers.size() + 1,
+                        times);
+
+                var responseBundle = new Bundle();
+                responseBundle.setType(Bundle.BundleType.BATCHRESPONSE);
+                for (var responseEntry : responseEntries) {
+                    responseBundle.addEntry(responseEntry);
+                }
+                var result = new FhirValidationResult();
+                result.resourceBytes = new JsonParser().composeBytes(responseBundle);
+                return result;
             } finally {
-                for (var helper : helpers) {
-                    joinUninterruptibly(helper);
-                }
+                enginePool.release(engine);
             }
-            // Entries that a failed helper took and did not finish.
-            for (int i = 0; i < responseEntries.length; i++) {
-                if (responseEntries[i] == null) {
-                    var validator = configure(engine, options);
-                    responseEntries[i] =
-                            validateEntry(validator, entries.get(i), engine.asSdList(options.profileList), removeText);
-                }
-            }
-
-            log.info(
-                    "FhirValidator::validateBundleR4Lax - {} entries, {} engine(s), {}",
-                    entries.size(),
-                    helpers.size() + 1,
-                    times);
-
-            var responseBundle = new Bundle();
-            responseBundle.setType(Bundle.BundleType.BATCHRESPONSE);
-            for (var responseEntry : responseEntries) {
-                responseBundle.addEntry(responseEntry);
-            }
-            var result = new FhirValidationResult();
-            result.resourceBytes = new JsonParser().composeBytes(responseBundle);
-            return result;
+        } catch (Exception | Error e) {
+            failure = e;
+            throw e;
         } finally {
-            enginePool.release(engine);
+            telemetry.endBundle(
+                    bundleSpan, start, entries.size(), helpers.size() + 1, !options.disableTerminology, failure);
         }
     }
 
@@ -231,6 +293,7 @@ public class FhirValidator {
     /// other worker has taken and stores its response entry in the slot of that entry. A helper
     /// also stops as soon as another request waits for an engine.
     ///
+    /// @param traceContext the trace context of the request; the worker gets a span of its own in it
     /// @return the timing report of the validator
     private String validateEntries(
             ValidationEngine engine,
@@ -239,30 +302,58 @@ public class FhirValidator {
             Bundle.BundleEntryComponent[] responseEntries,
             AtomicInteger nextEntry,
             boolean removeText,
+            Context traceContext,
             boolean helper)
             throws IOException {
-        var validator = configure(engine, options);
-        // Same for every entry in this request; resolve once per engine instead of per entry.
-        var profiles = engine.asSdList(options.profileList);
-        while (!(helper && enginePool.hasWaiters())) {
-            int index = nextEntry.getAndIncrement();
-            if (index >= entries.size()) break;
-            responseEntries[index] = validateEntry(validator, entries.get(index), profiles, removeText);
+        var workerSpan = telemetry.startWorker(traceContext, helper);
+        Throwable failure = null;
+        try (var scope = traceContext.with(workerSpan).makeCurrent()) {
+            var validator = configure(engine, options);
+            // Same for every entry in this request; resolve once per engine instead of per entry.
+            var profiles = engine.asSdList(options.profileList);
+            while (!(helper && enginePool.hasWaiters())) {
+                int index = nextEntry.getAndIncrement();
+                if (index >= entries.size()) break;
+                responseEntries[index] =
+                        validateEntry(validator, entries.get(index), index, profiles, removeText, options);
+            }
+            return validator.reportTimes();
+        } catch (IOException | RuntimeException | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            ValidationTelemetry.end(workerSpan, failure);
         }
-        return validator.reportTimes();
     }
 
     /// Validates one entry and builds its response entry (Bundle.entry.response.outcome).
-    private static Bundle.BundleEntryComponent validateEntry(
-            InstanceValidator validator, FhirEntryLax entry, List<StructureDefinition> profiles, boolean removeText) {
+    private Bundle.BundleEntryComponent validateEntry(
+            InstanceValidator validator,
+            FhirEntryLax entry,
+            int index,
+            List<StructureDefinition> profiles,
+            boolean removeText,
+            FhirValidationRequestOptions options) {
         var messages = new ArrayList<ValidationMessage>();
+        var bytes = entry.resourceByteArray;
+        int size = bytes != null ? bytes.length : 0;
+        var resourceType = bytes != null ? FhirUtil.peekResourceType(bytes) : null;
+        boolean terminology = !options.disableTerminology;
+
+        long start = System.nanoTime();
+        var startInstant = Instant.now();
+        var timesBefore = ValidationTelemetry.times(validator);
+        var span =
+                telemetry.startResource(ValidationTelemetry.OPERATION_VALIDATE_BUNDLE, resourceType, size, terminology);
+        telemetry.bundleEntry(span, index, entry.getFullUrl());
 
         OperationOutcome ooR4;
         boolean isValid = true;
-        try {
+        boolean failed = false;
+        try (var scope = span.makeCurrent()) {
             // Strip narrative before parsing: HAPI XHTML-parses text.div during the load
             // phase under ValidationPolicy.EVERYTHING; removing it cuts that cost entirely.
-            var inputBytes = FhirUtil.stripNarrative(entry.resourceByteArray);
+            var inputBytes = FhirUtil.stripNarrative(bytes);
             validator.validate(null, messages, new ByteArrayInputStream(inputBytes), FhirFormat.JSON, profiles);
             ooR4 = messagesToR4Outcome(messages);
             for (var message : messages) {
@@ -274,7 +365,21 @@ public class FhirValidator {
         } catch (Exception th) {
             ooR4 = FhirUtil.exceptionToOutcome(th);
             isValid = false;
+            failed = true;
         }
+        telemetry.endResource(
+                span,
+                ValidationTelemetry.OPERATION_VALIDATE_BUNDLE,
+                resourceType,
+                size,
+                terminology,
+                start,
+                startInstant,
+                ValidationTelemetry.times(validator).minus(timesBefore),
+                failed ? "failed" : isValid ? "valid" : "invalid",
+                count(messages, ValidationMessage.IssueSeverity.ERROR)
+                        + count(messages, ValidationMessage.IssueSeverity.FATAL),
+                count(messages, ValidationMessage.IssueSeverity.WARNING));
 
         if (removeText) {
             ooR4.setText(null);
@@ -306,18 +411,23 @@ public class FhirValidator {
     public FhirValidationResult validateBytes(
             byte[] resourceBytes, FhirValidatorConfiguration configuration, FhirValidationRequestOptions options)
             throws Exception {
-        long start = System.currentTimeMillis();
-
-        var engine = enginePool.acquire();
+        var engine = acquire(ValidationTelemetry.OPERATION_VALIDATE);
         try {
             var validator = configure(engine, options);
 
             var validationResult = new FhirValidationResult();
             var parserR4 = new JsonParser();
             parserR4.setOutputStyle(IParser.OutputStyle.NORMAL);
-            try {
-                var messages = new ArrayList<ValidationMessage>();
 
+            var resourceType = FhirUtil.peekResourceType(resourceBytes);
+            boolean terminology = !options.disableTerminology;
+            long start = System.nanoTime();
+            var startInstant = Instant.now();
+            var span = telemetry.startResource(
+                    ValidationTelemetry.OPERATION_VALIDATE, resourceType, resourceBytes.length, terminology);
+            var outcome = "valid";
+            var messages = new ArrayList<ValidationMessage>();
+            try (var scope = span.makeCurrent()) {
                 var inputBytes = FhirUtil.stripNarrative(resourceBytes);
                 validator.validate(
                         null,
@@ -332,9 +442,15 @@ public class FhirValidator {
                 }
                 validationResult.messages = messages;
                 validationResult.resourceBytes = parserR4.composeBytes(ooR4);
-                long timeElapsed = System.currentTimeMillis() - start;
-                log.info("FhirValidator::validateBytes - OK ({} bytes for {} ms)", resourceBytes.length, timeElapsed);
+                if (messages.stream().anyMatch(ValidationMessage::isError)) {
+                    outcome = "invalid";
+                }
+                log.info(
+                        "FhirValidator::validateBytes - OK ({} bytes for {} ms)",
+                        resourceBytes.length,
+                        (System.nanoTime() - start) / 1_000_000);
             } catch (Exception e) {
+                outcome = "failed";
                 var stackTrace = ExceptionUtils.getStackTrace(e);
                 log.error("FhirValidator::validateBytes - fatal error occurred: {}", String.valueOf(e));
                 log.error("  Stack trace: {}", stackTrace);
@@ -344,6 +460,20 @@ public class FhirValidator {
                 message.setLevel(ValidationMessage.IssueSeverity.FATAL);
                 validationResult.resourceBytes = parserR4.composeBytes(FhirUtil.exceptionToOutcome(e));
                 validationResult.messages.add(message);
+            } finally {
+                telemetry.endResource(
+                        span,
+                        ValidationTelemetry.OPERATION_VALIDATE,
+                        resourceType,
+                        resourceBytes.length,
+                        terminology,
+                        start,
+                        startInstant,
+                        ValidationTelemetry.times(validator),
+                        outcome,
+                        count(messages, ValidationMessage.IssueSeverity.ERROR)
+                                + count(messages, ValidationMessage.IssueSeverity.FATAL),
+                        count(messages, ValidationMessage.IssueSeverity.WARNING));
             }
             return validationResult;
         } finally {

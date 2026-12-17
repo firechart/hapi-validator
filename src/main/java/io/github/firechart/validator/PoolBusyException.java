@@ -5,7 +5,18 @@ package io.github.firechart.validator;
 /// {@code Retry-After} (see {@link FhirExceptionHandler}).
 public class PoolBusyException extends RuntimeException {
 
-    public PoolBusyException(String message) {
+    public static final String QUEUE_FULL = "queue_full";
+    public static final String ACQUIRE_TIMEOUT = "acquire_timeout";
+
+    private final String reason;
+
+    public PoolBusyException(String reason, String message) {
         super(message);
+        this.reason = reason;
+    }
+
+    /// {@link #QUEUE_FULL} or {@link #ACQUIRE_TIMEOUT}.
+    public String getReason() {
+        return reason;
     }
 }

@@ -154,6 +154,12 @@
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- In-memory span exporter and metric reader for the telemetry tests -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- RestTestClient for HTTP-level tests against the running server -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

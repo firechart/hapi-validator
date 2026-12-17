@@ -42,6 +42,7 @@ public class ValidationEnginePool {
     private final int queueSize;
     private final Duration acquireTimeout;
     private final Semaphore admissions;
+    private final List<ValidationEngine> engines;
     private final java.util.concurrent.atomic.AtomicInteger waiting = new java.util.concurrent.atomic.AtomicInteger();
 
     /// The default number of requests that may wait for an engine, per engine.
@@ -66,7 +67,8 @@ public class ValidationEnginePool {
         this.acquireTimeout = acquireTimeout;
         this.admissions = new Semaphore(engines.size() + this.queueSize);
         this.size = engines.size();
-        this.queue = new ArrayBlockingQueue<>(engines.size());
+        this.engines = List.copyOf(engines);
+        this.queue = new ArrayBlockingQueue<>(Math.max(1, engines.size()));
         this.queue.addAll(engines);
         // All engines load the same packages, so the first one is representative. Read once here,
         // while no engine is in use yet.
@@ -94,8 +96,10 @@ public class ValidationEnginePool {
     /// @throws PoolBusyException if the request cannot be taken
     public Admission admit() {
         if (!admissions.tryAcquire()) {
-            throw new PoolBusyException("The service is overloaded: all " + size + " validation engine(s) are busy and "
-                    + queueSize + " request(s) are already waiting.");
+            throw new PoolBusyException(
+                    PoolBusyException.QUEUE_FULL,
+                    "The service is overloaded: all " + size + " validation engine(s) are busy and " + queueSize
+                            + " request(s) are already waiting.");
         }
         var closed = new java.util.concurrent.atomic.AtomicBoolean();
         return () -> {
@@ -119,8 +123,10 @@ public class ValidationEnginePool {
             }
         }
         if (engine == null) {
-            throw new PoolBusyException("The service is overloaded: no validation engine became free within "
-                    + acquireTimeout.toMillis() + " ms.");
+            throw new PoolBusyException(
+                    PoolBusyException.ACQUIRE_TIMEOUT,
+                    "The service is overloaded: no validation engine became free within " + acquireTimeout.toMillis()
+                            + " ms.");
         }
         return engine;
     }
@@ -150,5 +156,26 @@ public class ValidationEnginePool {
     /// How many requests may wait for an engine.
     public int queueSize() {
         return queueSize;
+    }
+
+    /// Engines that are free at this moment.
+    public int idle() {
+        return queue.size();
+    }
+
+    /// Requests that wait for an engine at this moment.
+    public int waiting() {
+        return waiting.get();
+    }
+
+    /// Requests inside the service at this moment: validated or waiting.
+    public int admitted() {
+        return size + queueSize - admissions.availablePermits();
+    }
+
+    /// All engines of the pool, busy ones included. For setup only: an engine may be used for
+    /// validation only between {@link #acquire()} and {@link #release}.
+    public List<ValidationEngine> engines() {
+        return engines;
     }
 }
