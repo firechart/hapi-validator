@@ -1,10 +1,13 @@
 package io.github.firechart.validator;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.hl7.fhir.model.core.ImplementationGuide;
 import org.hl7.fhir.validation.ValidationEngine;
@@ -15,11 +18,20 @@ import org.hl7.fhir.validation.ValidationEngine;
 /// that hold different engines never contend on shared locks inside the context — the primary
 /// source of throughput degradation under high concurrency with a single shared engine.
 ///
+/// The pool protects the service from overload in two steps:
+///  - {@link #admit()} limits the requests that are inside the service at the same time - being
+///    validated or waiting for an engine. It never blocks, so it can (and should) be called before
+///    the request body is read into memory;
+///  - {@link #acquire()} waits for a free engine, but no longer than the acquire timeout.
+/// Both report overload with a {@link PoolBusyException}.
+///
 /// Callers must always release the engine in a {@code finally} block:
 /// <pre>{@code
-///   var engine = pool.acquire();
-///   try { ... }
-///   finally { pool.release(engine); }
+///   try (var admission = pool.admit()) {
+///     var engine = pool.acquire();
+///     try { ... }
+///     finally { pool.release(engine); }
+///   }
 /// }</pre>
 @Slf4j
 public class ValidationEnginePool {
@@ -27,8 +39,31 @@ public class ValidationEnginePool {
     private final BlockingQueue<ValidationEngine> queue;
     private final int size;
     private final Map<String, String> implementationGuides;
+    private final int queueSize;
+    private final Duration acquireTimeout;
+    private final Semaphore admissions;
+
+    /// The default number of requests that may wait for an engine, per engine.
+    public static final int DEFAULT_QUEUE_PER_ENGINE = 8;
+
+    public static final Duration DEFAULT_ACQUIRE_TIMEOUT = Duration.ofSeconds(30);
+
+    /// A request that leaves the service; closing it frees the place for another request.
+    public interface Admission extends AutoCloseable {
+        @Override
+        void close();
+    }
 
     public ValidationEnginePool(List<ValidationEngine> engines) {
+        this(engines, engines.size() * DEFAULT_QUEUE_PER_ENGINE, DEFAULT_ACQUIRE_TIMEOUT);
+    }
+
+    /// @param queueSize how many requests may wait for an engine, in addition to those being validated
+    /// @param acquireTimeout how long a request may wait for an engine
+    public ValidationEnginePool(List<ValidationEngine> engines, int queueSize, Duration acquireTimeout) {
+        this.queueSize = Math.max(0, queueSize);
+        this.acquireTimeout = acquireTimeout;
+        this.admissions = new Semaphore(engines.size() + this.queueSize);
         this.size = engines.size();
         this.queue = new ArrayBlockingQueue<>(engines.size());
         this.queue.addAll(engines);
@@ -53,9 +88,32 @@ public class ValidationEnginePool {
         return Map.copyOf(result);
     }
 
-    /// Blocks until an engine is available and returns it.
+    /// Lets a request in, or rejects it at once when all engines are busy and the queue is full.
+    ///
+    /// @throws PoolBusyException if the request cannot be taken
+    public Admission admit() {
+        if (!admissions.tryAcquire()) {
+            throw new PoolBusyException("The service is overloaded: all " + size + " validation engine(s) are busy and "
+                    + queueSize + " request(s) are already waiting.");
+        }
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        return () -> {
+            if (closed.compareAndSet(false, true)) {
+                admissions.release();
+            }
+        };
+    }
+
+    /// Waits until an engine is available and returns it.
+    ///
+    /// @throws PoolBusyException if no engine became free within the acquire timeout
     public ValidationEngine acquire() throws InterruptedException {
-        return queue.take();
+        var engine = queue.poll(acquireTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        if (engine == null) {
+            throw new PoolBusyException("The service is overloaded: no validation engine became free within "
+                    + acquireTimeout.toMillis() + " ms.");
+        }
+        return engine;
     }
 
     /// Returns an engine to the pool. Must be called exactly once for every successful {@link #acquire()}.
@@ -67,5 +125,10 @@ public class ValidationEnginePool {
 
     public int size() {
         return size;
+    }
+
+    /// How many requests may wait for an engine.
+    public int queueSize() {
+        return queueSize;
     }
 }

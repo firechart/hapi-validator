@@ -114,10 +114,30 @@ public class FhirValidationController {
     /// @param expectedResourceType the {resourceType} path segment for the type-/instance-level
     ///                              routes, or {@code null} for the system-level route (no type check).
     private ResponseEntity<byte[]> handleValidate(
-            HttpServletRequest request, String expectedResourceType, String queryProfile, String tx, String level)
+            HttpServletRequest request,
+            String expectedResourceType,
+            String queryProfile,
+            String tx,
+            String level,
+            String language)
             throws Exception {
         log.debug("FhirValidationController::handleValidate called (resourceType={})", expectedResourceType);
 
+        // Admission comes first: an overloaded service must reject the request before it reads the
+        // body (up to MAX_REQUEST_BYTES) into memory.
+        try (var admission = enginePool.admit()) {
+            return validateAdmitted(request, expectedResourceType, queryProfile, tx, level, language);
+        }
+    }
+
+    private ResponseEntity<byte[]> validateAdmitted(
+            HttpServletRequest request,
+            String expectedResourceType,
+            String queryProfile,
+            String tx,
+            String level,
+            String language)
+            throws Exception {
         var bytes = readLimited(request);
         var parsed = FhirUtil.parseValidateRequestBody(bytes);
 
@@ -143,7 +163,7 @@ public class FhirValidationController {
                     parsed.mode);
         }
 
-        var options = requestOptions(tx, parsed.tx, level, parsed.level);
+        var options = requestOptions(tx, parsed.tx, level, parsed.level, language, parsed.language);
         // profile is 0..1; the query parameter takes precedence over a Parameters-body profile part.
         var profile = (queryProfile != null && !queryProfile.isBlank()) ? queryProfile : parsed.profile;
         if (profile != null && !profile.isBlank()) {
@@ -155,10 +175,15 @@ public class FhirValidationController {
         return ResponseEntity.ok().contentType(FhirExceptionHandler.FHIR_JSON).body(result.resourceBytes);
     }
 
-    /// Combines the {@code tx} and {@code level} operation parameters from the query string and
-    /// from a {@code Parameters} body; query string values take precedence.
+    /// Combines the {@code tx}, {@code level} and {@code language} operation parameters from the
+    /// query string and from a {@code Parameters} body; query string values take precedence.
     private FhirValidationRequestOptions requestOptions(
-            String queryTx, Boolean bodyTx, String queryLevel, String bodyLevel) {
+            String queryTx,
+            Boolean bodyTx,
+            String queryLevel,
+            String bodyLevel,
+            String queryLanguage,
+            String bodyLanguage) {
         var options = new FhirValidationRequestOptions();
         if (configuration.txServer == null || configuration.txServer.isEmpty()) {
             // No terminology server configured: terminology validation is always off.
@@ -171,6 +196,10 @@ public class FhirValidationController {
         }
         var level = (queryLevel != null && !queryLevel.isBlank()) ? queryLevel : bodyLevel;
         options.validationLevel = ValidationLevel.fromCode(level);
+        var language = (queryLanguage != null && !queryLanguage.isBlank()) ? queryLanguage : bodyLanguage;
+        if (language != null && !language.isBlank()) {
+            options.language = FhirUtil.checkLanguageTag(language.trim());
+        }
         return options;
     }
 
@@ -180,7 +209,7 @@ public class FhirValidationController {
                     + "invoked at the system level: the resource type is taken from the resource itself. Unlike "
                     + "the standard $validate, which is defined only at the type and instance level, it needs no "
                     + "resource type in the URL. The body is either the resource itself or a Parameters resource "
-                    + "with 'resource' (required), 'mode', 'profile', 'tx' and 'level' parameters.",
+                    + "with 'resource' (required), 'mode', 'profile', 'tx', 'level' and 'language' parameters.",
             requestBody =
                     @RequestBody(
                             description =
@@ -227,6 +256,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "The minimum level to report issues - e.g. ignore hints and warnings. By default, all issues are returned. Acceptable values: info|warning|warnings|error|errors")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "language",
+            required = false,
+            schema = @Schema(type = "string"),
+            description =
+                    "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
     @PostMapping(
             value = "/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -235,9 +271,10 @@ public class FhirValidationController {
             HttpServletRequest request,
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
-            @RequestParam(value = "level", required = false) String level)
+            @RequestParam(value = "level", required = false) String level,
+            @RequestParam(value = "language", required = false) String language)
             throws Exception {
-        return handleValidate(request, null, profile, tx, level);
+        return handleValidate(request, null, profile, tx, level, language);
     }
 
     @Operation(
@@ -296,6 +333,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "The minimum level to report issues - e.g. ignore hints and warnings. By default, all issues are returned. Acceptable values: info|warning|warnings|error|errors")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "language",
+            required = false,
+            schema = @Schema(type = "string"),
+            description =
+                    "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
     @PostMapping(
             value = "/validateResource",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -304,9 +348,10 @@ public class FhirValidationController {
             HttpServletRequest request,
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
-            @RequestParam(value = "level", required = false) String level)
+            @RequestParam(value = "level", required = false) String level,
+            @RequestParam(value = "language", required = false) String language)
             throws Exception {
-        return handleValidate(request, null, profile, tx, level);
+        return handleValidate(request, null, profile, tx, level, language);
     }
 
     @Operation(
@@ -369,6 +414,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "The minimum level to report issues - e.g. ignore hints and warnings. By default, all issues are returned. Acceptable values: info|warning|warnings|error|errors")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "language",
+            required = false,
+            schema = @Schema(type = "string"),
+            description =
+                    "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
     @PostMapping(
             value = "/{resourceType}/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -378,9 +430,10 @@ public class FhirValidationController {
             @PathVariable("resourceType") String resourceType,
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
-            @RequestParam(value = "level", required = false) String level)
+            @RequestParam(value = "level", required = false) String level,
+            @RequestParam(value = "language", required = false) String language)
             throws Exception {
-        return handleValidate(request, resourceType, profile, tx, level);
+        return handleValidate(request, resourceType, profile, tx, level, language);
     }
 
     @Operation(
@@ -452,6 +505,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "The minimum level to report issues - e.g. ignore hints and warnings. By default, all issues are returned. Acceptable values: info|warning|warnings|error|errors")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "language",
+            required = false,
+            schema = @Schema(type = "string"),
+            description =
+                    "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
     @PostMapping(
             value = "/{resourceType}/{id}/$validate",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -462,10 +522,11 @@ public class FhirValidationController {
             @PathVariable("id") String id,
             @RequestParam(value = "profile", required = false) String profile,
             @RequestParam(value = "tx", required = false) String tx,
-            @RequestParam(value = "level", required = false) String level)
+            @RequestParam(value = "level", required = false) String level,
+            @RequestParam(value = "language", required = false) String language)
             throws Exception {
         log.debug("FhirValidationController::validateInstanceLevel called for {}/{}", resourceType, id);
-        return handleValidate(request, resourceType, profile, tx, level);
+        return handleValidate(request, resourceType, profile, tx, level, language);
     }
 
     @Operation(
@@ -513,6 +574,13 @@ public class FhirValidationController {
             schema = @Schema(type = "string"),
             description =
                     "The minimum level to report issues - e.g. ignore hints and warnings. By default, all issues are returned.")
+    @Parameter(
+            in = ParameterIn.QUERY,
+            name = "language",
+            required = false,
+            schema = @Schema(type = "string"),
+            description =
+                    "Optional. Language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names checked in terminology validation. Default: the configured language.")
     @PostMapping(
             value = "/$validate-bundle",
             consumes = {"application/json", "text/json", "application/fhir+json"},
@@ -520,17 +588,22 @@ public class FhirValidationController {
     public ResponseEntity<byte[]> validateBundle(
             HttpServletRequest request,
             @RequestParam(value = "tx", required = false) String tx,
-            @RequestParam(value = "level", required = false) String level)
+            @RequestParam(value = "level", required = false) String level,
+            @RequestParam(value = "language", required = false) String language)
             throws Exception {
         log.debug("FhirValidationController::validateBundle called");
-        var parsed = FhirUtil.parseValidateRequestBody(readLimited(request));
-        if (parsed.resourceBytes == null) {
-            throw new IllegalArgumentException(
-                    "The request body did not contain a 'resource' parameter with the Bundle to validate.");
+        try (var admission = enginePool.admit()) {
+            var parsed = FhirUtil.parseValidateRequestBody(readLimited(request));
+            if (parsed.resourceBytes == null) {
+                throw new IllegalArgumentException(
+                        "The request body did not contain a 'resource' parameter with the Bundle to validate.");
+            }
+            var options = requestOptions(tx, parsed.tx, level, parsed.level, language, parsed.language);
+            var result = validator.validateBundle(parsed.resourceBytes, configuration, options);
+            return ResponseEntity.ok()
+                    .contentType(FhirExceptionHandler.FHIR_JSON)
+                    .body(result.resourceBytes);
         }
-        var options = requestOptions(tx, parsed.tx, level, parsed.level);
-        var result = validator.validateBundle(parsed.resourceBytes, configuration, options);
-        return ResponseEntity.ok().contentType(FhirExceptionHandler.FHIR_JSON).body(result.resourceBytes);
     }
 
     @Operation(summary = "Get application configuration and environment information")

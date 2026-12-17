@@ -31,6 +31,8 @@ public class FhirUtil {
         public Boolean tx;
         /// The {@code level} input parameter, or {@code null} if absent.
         public String level;
+        /// The {@code language} input parameter, or {@code null} if absent.
+        public String language;
     }
 
     /// Parses the body of a `$validate` or `$validate-bundle` request (see {@link FhirOperations}).
@@ -66,6 +68,7 @@ public class FhirUtil {
                             if (value != null && value.isBoolean()) result.tx = value.asBoolean();
                         }
                         case "level" -> result.level = firstText(part, "valueCode", "valueString");
+                        case "language" -> result.language = firstText(part, "valueCode", "valueString");
                         default -> {
                             /* ignore unrecognized parameters */
                         }
@@ -103,6 +106,23 @@ public class FhirUtil {
             if (value != null) return value;
         }
         return null;
+    }
+
+    /// Checks that the value is a well-formed BCP 47 language tag and returns it in the canonical
+    /// form ({@code de-de} -> {@code de-DE}).
+    ///
+    /// @throws IllegalArgumentException if it is not
+    public static String checkLanguageTag(String tag) {
+        try {
+            var locale = new java.util.Locale.Builder().setLanguageTag(tag).build();
+            if (locale.getLanguage().isEmpty()) {
+                throw new IllegalArgumentException("Invalid 'language' parameter: '" + tag + "' has no language.");
+            }
+            return locale.toLanguageTag();
+        } catch (java.util.IllformedLocaleException e) {
+            throw new IllegalArgumentException("Invalid 'language' parameter: '" + tag
+                    + "' is not a language tag (expected e.g. 'de' or 'de-DE').");
+        }
     }
 
     public static org.hl7.fhir.r4.model.OperationOutcome exceptionToOutcome(Exception e) {

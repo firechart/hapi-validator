@@ -1,188 +1,306 @@
 # FHIR Validator Service
 
-A lightweight, high-performance HTTP service wrapping the official HL7/HAPI FHIR Validator (FHIR R4).
-It is built into a single Spring Boot JAR that you can drop into your infrastructure.
+A scalable HTTP service for validating FHIR R4 resources against implementation guides.
 
-Unlike the official FHIR Validator Wrapper, this project is optimized for speed and reliability in
-persistent runtime environments. FHIR packages are loaded once at startup into a pool of
-memory-resident validation engines, so requests never pay the cost of loading packages from disk.
+Validation is done by the HL7 FHIR core library (`org.hl7.fhir.validation`, published by the
+HAPI FHIR project) - the same engine that powers the official HL7 FHIR Validator
+(`validator_cli.jar`). This project adds a long-running Spring Boot service around that
+engine, built for throughput.
 
 ## Contents
 
+- [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+- [Operations](#operations)
 - [Configuration](#configuration)
 - [Fetching FHIR packages (proxy and truststore)](#fetching-fhir-packages-proxy-and-truststore)
-- [HTTP endpoints](#http-endpoints)
-- [Docker and deployment](#docker-and-deployment)
+- [Docker](#docker)
+- [Recommendations](#recommendations)
+- [Development](#development)
 - [Performance testing](#performance-testing)
 - [License](#license)
 
+## How it works
+
+Loading implementation guides is the expensive part of validation: it takes tens of seconds
+and hundreds of megabytes. The command-line validator pays that price on every run. This
+service pays it once, at startup, and then keeps the loaded packages in memory.
+
+A single validation engine does not make good use of several CPU cores, because concurrent
+requests contend for the locks inside its context. The service therefore keeps a **pool of
+validation engines**:
+
+- at startup it creates `validator.poolSize` engines with the packages from `validator.ig`
+  and all their dependencies, generates the snapshots and pre-parses the FHIRPath invariants,
+  so that no request pays for a cold start;
+- every request takes a free engine from the pool, validates with it and gives it back.
+  Per-request settings (profile, terminology on/off, issue level) apply to that request only;
+- when all engines are busy, further requests wait for a free one. The pool size is thus the
+  number of validations that run at the same time;
+- the wait is bounded. At most `validator.queueSize` requests wait, each no longer than
+  `validator.acquireTimeout`; beyond that the service answers `503 Service Unavailable` with a
+  `Retry-After` header and an `OperationOutcome`, before it reads the request body.
+
+By default only the first engine loads the packages. The others are copies of it that share the
+loaded definitions, so a larger pool costs little memory and startup time
+(`validator.cloneEngines`).
+
+A bundle sent to `$validate-bundle` occupies one engine; its entries are validated one after
+another.
+
 ## Requirements
 
-- JDK 25 (see `java.version` in `pom.xml`)
-- Network access to FHIR package registries, or a proxy and truststore (see below)
-- Memory: every validation engine holds all configured IGs in memory, so size the heap to
-  `poolSize` × IG footprint (for example `-Xmx6g` for 8 engines)
+- JDK 25 to build and run.
+- Network access to the FHIR package registries, or a proxy and a truststore (see
+  [below](#fetching-fhir-packages-proxy-and-truststore)), unless the packages are already in the
+  local package cache (`~/.fhir/packages`).
+- Memory: with the default packages (IPS and US Core) about 1 GB of heap for a pool of up to 12
+  engines, plus the requests in flight; `-Xmx4g` is a comfortable start. See
+  [benchmark/RESULTS.md](benchmark/RESULTS.md) for measurements.
 
 ## Quick start
 
 ```bash
 ./mvnw clean package
-java -jar target/validator-service-<version>.jar
+java -XX:-DontCompileHugeMethods -jar target/validator-service-<version>.jar
 ```
 
-The server listens on port 8080 by default. Startup can take several minutes because the packages are
-fetched or loaded and every engine in the pool is initialized. Then:
+The service listens on port 8080. Startup takes from half a minute to several minutes: the
+packages are downloaded on the first run and loaded into the first engine (about 30 s with the
+default packages). Then:
 
 ```bash
-curl -X POST "http://localhost:8080/Patient/\$validate" \
-     -H "Content-Type: application/fhir+json" \
+curl -X POST 'http://localhost:8080/$validate' \
+     -H 'Content-Type: application/fhir+json' \
      -d @patient.json
 ```
+
+The response is an `OperationOutcome` with the issues found.
+
+## Operations
+
+The service is not a FHIR server: it stores nothing, and offers only validation. It publishes a
+`CapabilityStatement` at `/metadata` and describes its operations with its own
+`OperationDefinition` resources, because they differ from the standard
+[`$validate`](https://hl7.org/fhir/R4/resource-operation-validate.html): they also work at the
+system level, always need the resource in the request body, and take extra parameters.
+
+| Method | Path                             | Description                                                                                  |
+|--------|----------------------------------|----------------------------------------------------------------------------------------------|
+| `POST` | `/$validate`                     | Validates one resource of any type.                                                          |
+| `POST` | `/{resourceType}/$validate`      | The same at the type level; 400 if the type of the resource differs from the URL.            |
+| `POST` | `/{resourceType}/{id}/$validate` | The same at the instance level. The body is still required.                                  |
+| `POST` | `/$validate-bundle`              | Validates every entry of a Bundle on its own; returns a `batch-response` Bundle with an `OperationOutcome` and a status (`200` or `400`) per entry. |
+| `POST` | `/validateResource`              | Same as `/$validate`, for the Blaze [external validator](https://blaze-server.org/validation/external-validator.html) contract: set `EXTERN_VALIDATOR_URL` of Blaze to the base URL of this service. |
+| `GET`  | `/metadata`                      | `CapabilityStatement`: the operations, the resource types and the loaded implementation guides. |
+| `GET`  | `/OperationDefinition/{id}`      | Definition of an operation: `validate` or `validate-bundle`.                                 |
+| `GET`  | `/info`                          | Configuration and build information (JSON).                                                  |
+| `GET`  | `/`                              | HTML home page.                                                                              |
+| `GET`  | `/swagger-ui/index.html`         | Swagger UI.                                                                                  |
+
+Request and response bodies are JSON (`application/fhir+json`, `application/json` or
+`text/json`). The body is either the resource itself or a `Parameters` resource with the
+parameters below. Errors, such as a malformed body, are returned as an `OperationOutcome` too.
+
+| Parameter  | In                | Description                                                                              |
+|------------|-------------------|------------------------------------------------------------------------------------------|
+| `resource` | body              | The resource to validate (the Bundle for `$validate-bundle`). Required.                  |
+| `profile`  | query or body     | Canonical URL of a profile to validate against, in addition to `meta.profile`.           |
+| `tx`       | query or body     | `false` turns terminology validation off for this request. It is always off when no terminology server is configured. |
+| `level`    | query or body     | The lowest issue level to report: `info`, `warning` or `error`. Default: all issues.     |
+| `language` | query or body     | Language tag, e.g. `de` or `de-DE`: the language of the validation messages and of the display names checked in terminology validation. Default: `validator.language`. |
+| `mode`     | body              | Accepted for compatibility with the standard operation.                                  |
+
+A query parameter takes precedence over the same parameter in the body.
 
 ## Configuration
 
 Settings come from `application.yaml` or from command-line arguments. The defaults are in
-`src/main/resources/application.yaml`.
+[src/main/resources/application.yaml](src/main/resources/application.yaml).
 
-### Properties
+| Property                  | Description                                                                             |
+|---------------------------|-----------------------------------------------------------------------------------------|
+| `server.port`             | HTTP port (default `8080`).                                                             |
+| `validator.sv`            | FHIR version (default `4.0.1`; only R4 is supported).                                   |
+| `validator.ig`            | FHIR packages to load, as `name#version`. Their dependencies are loaded automatically.  |
+| `validator.poolSize`      | Number of validation engines. Defaults to the number of CPU cores; `1` in the bundled `application.yaml`. |
+| `validator.cloneEngines`  | Default `true`: engines 2..N are copies of the first one and share its loaded definitions. `false`: every engine loads the packages itself. See [Recommendations](#cloned-engines). |
+| `validator.queueSize`     | How many requests may wait for a free engine; further ones get 503. Default: 8 per engine. |
+| `validator.acquireTimeout` | How long a request may wait for a free engine before it gets 503. Default `30s`.       |
+| `validator.tx-server`     | URL of a terminology server. When empty, terminology validation is off.                 |
+| `validator.tx-log`        | File for the log of terminology server calls.                                           |
+| `validator.tx-cache`      | Folder for the terminology cache.                                                       |
+| `validator.language`      | Default language of the validation messages and of the display names checked in terminology validation, e.g. `de`. Default: English. A request can override it with the `language` parameter. |
+| `validator.sct`           | SNOMED CT edition for terminology validation: an edition code (`731000124108`) or an alias of the HL7 validator (`intl`, `us`, ...). Default: the international edition. Same as `-sct` of the HL7 validator. |
+| `validator.unknown-codesystems-cause-errors` | Whether a code from a code system that neither the validator nor the terminology server knows is reported as an error (`true`) or as a warning (`false`, the default). Same as `-unknown-codesystems-cause-errors` of the HL7 validator. |
+| `validator.remove-text`   | Leave the narrative (`text`) out of the returned `OperationOutcome`.                    |
+| `otel.*`                  | OpenTelemetry export (metrics and logs; traces are off). `otel.sdk.disabled=true` turns it off. |
 
-| Property                  | Description                                                                          |
-|---------------------------|--------------------------------------------------------------------------------------|
-| `server.port`             | HTTP port (default `8080`)                                                           |
-| `validator.sv`            | FHIR version, e.g. `'4.0.1'`                                                         |
-| `validator.ig`            | List of FHIR packages (`name#version`) to load                                       |
-| `validator.tx-server`     | Terminology server URL. Leave empty to disable terminology validation entirely      |
-| `validator.tx-log`        | Optional path of the terminology server log file                                     |
-| `validator.locale`        | Locale of validation messages (default `en`)                                         |
-| `validator.remove-text`   | Strip the narrative (`text`) from resources before validation                        |
-| `validator.poolSize`      | Number of validation engines. Defaults to the number of vCPUs                        |
-| `otel.*`                  | OpenTelemetry export (metrics and logs only, traces are disabled)                    |
+Property names are matched loosely (Spring Boot relaxed binding): `validator.tx-server` and
+`validator.txServer`, or `validator.poolSize` and `validator.pool-size`, are the same property.
+As environment variables, write them in upper case with `_` instead of `.` and without dashes:
+`VALIDATOR_TXSERVER`, `VALIDATOR_POOLSIZE`, `VALIDATOR_IG_0_` for the first package of the list.
 
-Example `application.yaml`:
+The packages loaded by default:
 
 ```yaml
-server:
-  port: 3500
-
 validator:
   sv: '4.0.1'
   ig:
-    - 'de.medizininformatikinitiative.kerndatensatz.base#2026.0.0'
-    - 'hl7.fhir.us.core#6.1.0'
-  tx-server: 'https://terminology.example.org/fhir'
-  poolSize: 4
+    - 'hl7.fhir.uv.ips#2.0.1'    # International Patient Summary
+    - 'hl7.fhir.us.core#9.0.0'   # US Core
+  poolSize: 1
 ```
 
-The same settings as command-line arguments:
+They are examples; replace them with the packages you validate against. The same settings as
+command-line arguments:
 
 ```bash
-java -jar validator-service.jar \
+java -XX:-DontCompileHugeMethods -jar validator-service.jar \
      --server.port=3500 \
-     --validator.sv=4.0.1 \
-     --validator.tx-server= \
      --validator.poolSize=4 \
-     --validator.ig[0]=hl7.fhir.us.core#6.1.0
+     --validator.ig[0]=hl7.fhir.us.core#9.0.0 \
+     --validator.tx-server=https://terminology.example.org/fhir
 ```
 
 ### Externalizing application.yaml
 
-Copy the example `application.yaml` next to the JAR (or into `./config/`). Spring Boot picks up
-`./application.yaml` and `./config/application.yaml` automatically. To use another location:
+Spring Boot picks up `./application.yaml` and `./config/application.yaml` next to the JAR
+automatically. To use another location:
 
 ```bash
-java -jar validator-service.jar --spring.config.location=file:C:/path/to/application.yaml
+java -jar validator-service.jar --spring.config.additional-location=file:/path/to/application.yaml
 ```
 
-The same property can be passed as a JVM option (`-Dspring.config.location=...`) or as the
-`SPRING_CONFIG_LOCATION` environment variable.
-
-- `spring.config.location` **replaces** the default locations. Use `spring.config.additional-location`
-  to add a file that overrides the defaults while keeping them.
-- A path ending with `/` is treated as a directory (`file:./config/`).
-- Prefix with `optional:` (`optional:file:...`) if the file may be missing, otherwise startup fails.
+`spring.config.additional-location` overrides the bundled defaults and keeps the rest;
+`spring.config.location` replaces them completely. Both can also be set as JVM options or as
+environment variables (`SPRING_CONFIG_ADDITIONAL_LOCATION`).
 
 ## Fetching FHIR packages (proxy and truststore)
 
-The application automatically downloads the packages listed in `validator.ig` from well-known FHIR
-package registries, including from restricted networks. For that you need to:
+At startup the service downloads the packages from `validator.ig` and their dependencies from
+the FHIR package registries into the local package cache (`~/.fhir/packages`), unless they are
+there already. Behind a proxy, pass the proxy and, if TLS is intercepted, a truststore
+(JKS or PKCS12) to the JVM:
 
-1. **Configure the proxy and a truststore** (JKS or PKCS12):
+```bash
+java -Dhttp.proxyHost=<proxy_host> -Dhttp.proxyPort=3128 \
+     -Dhttps.proxyHost=<proxy_host> -Dhttps.proxyPort=3128 \
+     -Dhttp.nonProxyHosts='*.example.org' \
+     -Djavax.net.ssl.trustStore=/path/to/truststore.jks \
+     -XX:-DontCompileHugeMethods -jar validator-service.jar
+```
 
-   ```bash
-   java -Dhttp.proxyHost=<proxy_host> \
-        -Dhttp.proxyPort=3128 \
-        -Dhttps.proxyHost=<proxy_host> \
-        -Dhttps.proxyPort=3128 \
-        -Dhttp.nonProxyHosts=*.domain.com \
-        -Djavax.net.ssl.trustStore=/path/to/truststore.jks \
-        -jar validator-service.jar
-   ```
+Add `-Dhttps.proxyUser=...` and `-Dhttps.proxyPassword=...` if the proxy asks for credentials.
+The truststore needs the certificates for:
 
-   Add `-Dhttps.proxyUser=...` and `-Dhttps.proxyPassword=...` if the proxy requires authentication.
+- https://packages.fhir.org/
+- https://packages2.fhir.org/
+- https://simplifier.net
+- your terminology server, if any
 
-   - **Production VMs:** the proxy host is usually the host VM IP, port 3128, no credentials. Use
-     the same settings for containerized applications.
-   - **Dev workstations:** proxy settings are managed by Windows (stored in the registry) and
-     require credentials, e.g. `proxy_host:8080`.
-   - **IntelliJ IDEA:** use macro variables for absolute paths, e.g.
-     `-Djavax.net.ssl.trustStore=$ProjectFileDir$/tools/truststore.jks`.
+The startup log shows the packages as they are fetched. If the service reports `fetch failed` and
+exits, put the missing packages into the package cache by hand.
 
-2. **Make sure the truststore contains valid certificates** for:
-   - https://packages.fhir.org/
-   - https://packages2.fhir.org/
-   - https://simplifier.net
-   - your terminology server(s)
+## Docker
 
-   The `tools/jks.ps1` PowerShell script builds a truststore from a list of URLs. See
-   [`tools/README.md`](tools/README.md) for setup (`.env`, proxy credentials) and usage.
+The [Dockerfile](Dockerfile) builds a runtime image from a JAR that was built beforehand:
 
-On startup the log shows the packages being fetched. If the application reports `fetch failed` and
-exits, download the problematic packages manually and make them available to the application.
+```bash
+./mvnw clean package
+docker build -t validator-service .
+docker run -p 8080:8080 -e JAVA_TOOL_OPTIONS=-Xmx4g validator-service
+```
 
-## HTTP endpoints
+- The image is based on `eclipse-temurin:25-jre-noble` and runs as an unprivileged user.
+- JVM options (heap, proxy, truststore) go into `JAVA_TOOL_OPTIONS`.
+- Settings are passed as environment variables or as a mounted `application.yaml`
+  (`/app/config/application.yaml`).
+- The package cache is in `/home/validator/.fhir`. Mount a volume there to keep the downloaded
+  packages between restarts.
 
-All validation endpoints accept `application/json`, `text/json` or `application/fhir+json` and return an
-`OperationOutcome` (or a Bundle for `$validate-bundle`). The request body may be a bare resource or a
-`Parameters` resource wrapping `resource` (required), `mode` and `profile`.
+Release tags (`vX.Y.Z` on `main`) publish the image as `ghcr.io/firechart/hapi-validator`.
 
-| Method | Path                           | Description                                                                                                                                    |
-|--------|--------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
-| `POST` | `/{resourceType}/$validate`    | Standard FHIR `$validate` (type level). Returns 400 if the body's `resourceType` differs from the URL.                                         |
-| `POST` | `/{resourceType}/{id}/$validate` | Standard FHIR `$validate` (instance level). A body is always required, since the service has no resource store.                              |
-| `POST` | `/$validate`                   | Non-standard system-level shortcut: validates a single resource of any type.                                                                   |
-| `POST` | `/validateResource`            | Same as `/$validate`. This is the contract of the Blaze [external validator](https://blaze-server.org/validation/external-validator.html): set Blaze's `EXTERN_VALIDATOR_URL` to this server's base URL. |
-| `POST` | `/$validate-bundle`            | Non-standard: validates every entry of a batch Bundle and returns a batch-response Bundle with an `OperationOutcome` per entry.                |
-| `GET`  | `/`                            | HTML home page with information about the deployed validator.                                                                                  |
-| `GET`  | `/info`                        | Application configuration and environment information (JSON).                                                                                  |
-| `GET`  | `/metadata`                    | Server metadata (JSON).                                                                                                                        |
-| `GET`  | `/swagger-ui/index.html`       | Swagger API documentation.                                                                                                                     |
+## Recommendations
 
-Optional query parameters:
+### JVM option `-XX:-DontCompileHugeMethods`
 
-| Parameter | Applies to              | Description                                                                                          |
-|-----------|-------------------------|------------------------------------------------------------------------------------------------------|
-| `profile` | all single-resource ops | A single profile URL to validate against                                                             |
-| `tx`      | all validation ops      | `false` or `0` disables terminology validation for this request. Always off if no `tx-server` is set |
-| `level`   | all validation ops      | Minimum issue level to report: `info`, `warning`/`warnings`, `error`/`errors`. Default: all issues   |
+Always start the service with `-XX:-DontCompileHugeMethods`. By default the JVM does not
+JIT-compile methods larger than 8000 bytes of bytecode, and one of the validator's hottest
+methods is above that limit, so without the option it runs in the interpreter. In our benchmark
+the option raised throughput from 377 to 1227 requests/s with 8 engines (see
+[benchmark/RESULTS.md](benchmark/RESULTS.md)).
 
-## Docker and deployment
+The Docker image already sets it. When you run the JAR yourself, pass it on the command line.
 
-CI is restricted in our environment, so integration tests are currently launched manually.
+### Pool size and overload
 
-Build the application as a JAR and attach it to any Java-based container image (Eclipse Temurin,
-OpenJDK, Alpine JDK). Mount the environment-specific artifacts as volumes:
+Each engine validates one request at a time, so there is no point in more engines than CPU
+cores. Additional engines are cheap: about 20 MB of heap each with the default packages.
 
-- `application.yaml`: see [Externalizing application.yaml](#externalizing-applicationyaml)
-- the truststore file (`.jks`)
+When more requests arrive than the engines can handle, up to `validator.queueSize` of them wait,
+each for at most `validator.acquireTimeout`. The rest get `503` with `Retry-After: 5`; clients
+should retry after that delay. A request body can be up to 100 MB and is held in memory while
+the request waits, so with large requests keep the queue small or the heap large.
 
-and pass the proxy and truststore JVM options described [above](#fetching-fhir-packages-proxy-and-truststore).
+### Cloned engines
+
+By default (`validator.cloneEngines=true`) only the first engine loads the packages; the others
+are copies that share its loaded definitions. Compared with engines that each load the packages
+themselves, a pool of 8 engines started in 27 s instead of 165 s in our benchmark, used 0.9 GB
+of heap instead of 5.4 GB, and handled 1719 requests/s instead of 1227. The validation results
+were the same in our check. That check did not cover terminology servers or runs longer than a
+few minutes; if you see differences between requests there, set the option to `false` and
+report the case.
+
+### One instance per heavy implementation guide
+
+Every package listed in `validator.ig` is loaded together with all of its dependencies. Large
+implementation guides often depend on different versions of the same packages (for example
+`hl7.terminology`), so combining several of them in one instance puts several versions of the
+same dependency into memory side by side. In practice this lowers validation throughput
+considerably, in addition to the extra memory and startup time.
+
+An instance pays for everything it has loaded, whatever a resource is validated against. Our
+benchmark, 8 engines and 8 clients (details in [benchmark/RESULTS.md](benchmark/RESULTS.md)):
+
+| Load                                   | IPS only | US Core only | IPS and US Core |
+|----------------------------------------|---------:|-------------:|----------------:|
+| Packages loaded, with dependencies     | 11       | 20           | 24              |
+| IPS examples, requests/s               | 749      | -            | 669             |
+| US Core examples, requests/s           | -        | 1720         | 1719            |
+| Bundle of 745 base resources, bundles/s | 12.8     | 8.8          | 7.4 - 8.4       |
+| Heap, MB                               | 463      | 869          | 912             |
+| Startup, s                             | 18       | 26           | 27              |
+
+These two guides share most of their dependencies, so the difference is moderate; guides with
+separate dependency trees add up.
+
+If you need several heavy implementation guides that do not share the same dependency versions,
+run a separate instance (container) for each of them, each with only its own guide in
+`validator.ig`, and route requests to the instance that holds the profile in question.
+
+The startup log names every package as it is loaded (`Load hl7.terminology.r4#7.1.0 - 4072
+resources`), so it shows how many versions of the same dependency an instance ends up with.
+
+## Development
+
+```bash
+./mvnw spotless:apply   # format the code (palantir-java-format)
+./mvnw test             # unit tests
+./mvnw verify           # unit and integration tests, format check
+```
+
+The integration tests load the default packages and take a few minutes. The version comes from
+git tags: a commit tagged `v1.2.3` builds version `1.2.3`, later commits build
+`1.2.4-alpha.0.N`.
 
 ## Performance testing
 
-`stress/`: .NET console app that reads test data from an InterSystems IRIS database
-for load testing.
+[benchmark/run.sh](benchmark/run.sh) starts the service with several pool sizes and measures
+startup time, memory, throughput and latency; [benchmark/RESULTS.md](benchmark/RESULTS.md)
+holds the results.
 
 ## License
 

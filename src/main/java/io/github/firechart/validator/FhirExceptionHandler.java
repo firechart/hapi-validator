@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /// Reports every failed request as a FHIR {@code OperationOutcome} (application/fhir+json), as
 /// FHIR servers are expected to, instead of Spring's default error bodies:
 ///  - {@link IllegalArgumentException} from the handlers -> 400 (the request is invalid);
+///  - {@link PoolBusyException} -> 503 with {@code Retry-After} (the service is overloaded);
 ///  - Spring MVC errors (unknown path, wrong method or media type, ...) -> their own status;
 ///  - anything else -> 500, with the details only in the server log.
 @RestControllerAdvice
@@ -29,6 +30,19 @@ public class FhirExceptionHandler {
     public ResponseEntity<byte[]> handleBadRequest(IllegalArgumentException ex) {
         log.warn("Bad request: {}", ex.getMessage());
         return outcome(HttpStatus.BAD_REQUEST, IssueType.INVALID, ex.getMessage());
+    }
+
+    /// Seconds a client is asked to wait before it retries a request rejected for overload.
+    public static final int RETRY_AFTER_SECONDS = 5;
+
+    @ExceptionHandler(PoolBusyException.class)
+    public ResponseEntity<byte[]> handleBusy(PoolBusyException ex) {
+        log.warn("Request rejected: {}", ex.getMessage());
+        var response = outcome(HttpStatus.SERVICE_UNAVAILABLE, IssueType.THROTTLED, ex.getMessage());
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header("Retry-After", String.valueOf(RETRY_AFTER_SECONDS))
+                .body(response.getBody());
     }
 
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)

@@ -41,11 +41,24 @@ public class FhirValidatorConfiguration {
     Boolean removeText = false;
 
     /**
-     * Language tag for display name validation sent to the terminology server (e.g. 'de', 'de-DE').
-     * Requires the terminology server to have the requested language loaded for relevant code systems.
-     * If not set, defaults to en-US.
+     * Default language tag (e.g. 'de', 'de-DE') of the validation messages and of the display names
+     * checked in terminology validation; a request can override it with its 'language' parameter.
+     * Display names need the terminology server to have that language for the code systems in question.
+     * If not set, English.
      */
     String language;
+
+    /**
+     * SNOMED CT edition used in terminology validation: an edition code (e.g. '731000124108') or one
+     * of the aliases of the HL7 validator (e.g. 'intl', 'us'). If not set, the international edition.
+     */
+    String sct;
+
+    /**
+     * Whether a code from a code system that is unknown to the validator and to the terminology
+     * server is an error (true) or a warning (false).
+     */
+    Boolean unknownCodeSystemsCauseErrors = false;
 
     public String getSv() {
         if (sv == null || sv.isBlank()) return "4.0.1";
@@ -57,4 +70,22 @@ public class FhirValidatorConfiguration {
     }
 
     Integer poolSize;
+
+    /**
+     * How many requests may wait for a free engine. Further requests are rejected with 503.
+     * If not set, 8 per engine.
+     */
+    Integer queueSize;
+
+    /**
+     * How long a request may wait for a free engine before it is rejected with 503.
+     */
+    java.time.Duration acquireTimeout = ValidationEnginePool.DEFAULT_ACQUIRE_TIMEOUT;
+
+    /**
+     * When true (the default), only the first engine loads the packages; the others are copies of it
+     * (see the ValidationEngine copy constructor) that share its loaded resources. When false, every
+     * engine loads the packages itself: slower to start, about as much memory per engine as the first.
+     */
+    Boolean cloneEngines = true;
 }

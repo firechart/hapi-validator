@@ -14,4 +14,6 @@ COPY target/validator-service-*.jar /app/validator-service.jar
 EXPOSE 8080
 # JVM options (e.g. -Xmx, proxy, truststore) can be passed via JAVA_TOOL_OPTIONS,
 # Spring settings via environment variables or a mounted application.yaml (see README).
-ENTRYPOINT ["java", "-jar", "/app/validator-service.jar"]
+# -XX:-DontCompileHugeMethods lets the JIT compile the validator's largest methods, which the JVM
+# otherwise leaves to the interpreter; see benchmark/RESULTS.md.
+ENTRYPOINT ["java", "-XX:-DontCompileHugeMethods", "-jar", "/app/validator-service.jar"]

@@ -50,7 +50,7 @@ public final class FhirOperations {
                 + "guides and, optionally, a given profile. Compatible with the standard $validate operation ("
                 + HL7_VALIDATE_URL + ") when invoked at the type or instance level, with these differences: "
                 + "it can also be invoked at the system level, in which case the resource type is taken from "
-                + "the resource itself; it accepts the additional 'tx' and 'level' parameters; and, since the "
+                + "the resource itself; it accepts the additional 'tx', 'level' and 'language' parameters; and, since the "
                 + "service does not store resources, the resource to validate must always be supplied.");
         od.setComment("Invocation: POST [base]/$validate, [base]/[type]/$validate or [base]/[type]/[id]/$validate. "
                 + "The body is either the resource itself or a Parameters resource. Input parameters may also be "
@@ -163,5 +163,15 @@ public final class FhirOperations {
                 .setDocumentation("The minimum severity of the issues to report: 'info' (all issues), 'warning' "
                         + "(warnings and errors) or 'error' (errors only); 'warnings' and 'errors' are accepted as "
                         + "well. Default, and for any other value: all issues.");
+        od.addParameter()
+                .setName("language")
+                .setUse(OperationParameterUse.IN)
+                .setMin(0)
+                .setMax("1")
+                .setType("code")
+                .setDocumentation("A BCP 47 language tag, e.g. 'de' or 'de-DE'. Sets the language of the validation "
+                        + "messages (English is used where a message has no translation) and the language in "
+                        + "which the display names of codes are checked. Default: the language configured for "
+                        + "the service.");
     }
 }

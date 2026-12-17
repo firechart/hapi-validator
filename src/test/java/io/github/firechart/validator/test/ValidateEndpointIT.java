@@ -26,7 +26,9 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 /// mismatch check, error responses (always an OperationOutcome), and the `/metadata` and
 /// `/OperationDefinition` resources that describe the operations. {@link IntegrationIT} exercises
 /// {@code FhirValidator}/{@code FhirUtil} directly instead.
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"validator.poolSize=1", "validator.acquire-timeout=2s"})
 @AutoConfigureRestTestClient
 @Slf4j
 class ValidateEndpointIT {
@@ -261,6 +263,81 @@ class ValidateEndpointIT {
         var response = get("/OperationDefinition/does-not-exist");
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertTrue(errorDiagnostics(response).contains("does-not-exist"));
+    }
+
+    @Autowired
+    io.github.firechart.validator.ValidationEnginePool enginePool;
+
+    @Test
+    void overload_isRejectedWith503AndRetryAfter() throws Exception {
+        // Take every place in the service: the engines and the whole queue.
+        var admissions = new java.util.ArrayList<io.github.firechart.validator.ValidationEnginePool.Admission>();
+        try {
+            for (int i = 0; i < enginePool.size() + enginePool.queueSize(); i++) {
+                admissions.add(enginePool.admit());
+            }
+            var response = post("/$validate", loadPatient());
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+            assertEquals("5", response.getHeaders().getFirst("Retry-After"));
+            assertTrue(errorDiagnostics(response).contains("overloaded"));
+
+            var bundleResponse = post("/$validate-bundle", loadPatient());
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, bundleResponse.getStatusCode());
+        } finally {
+            admissions.forEach(io.github.firechart.validator.ValidationEnginePool.Admission::close);
+        }
+        // The places are free again.
+        assertEquals(HttpStatus.OK, post("/$validate", loadPatient()).getStatusCode());
+    }
+
+    @Test
+    void noFreeEngineInTime_isRejectedWith503() throws Exception {
+        // Hold the only engine: the request is admitted, waits for the acquire timeout and gives up.
+        var engine = enginePool.acquire();
+        try {
+            var response = post("/$validate", loadPatient());
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+            assertEquals("5", response.getHeaders().getFirst("Retry-After"));
+            assertTrue(errorDiagnostics(response).contains("no validation engine became free"));
+        } finally {
+            enginePool.release(engine);
+        }
+        assertEquals(HttpStatus.OK, post("/$validate", loadPatient()).getStatusCode());
+    }
+
+    private static final String INVALID_PATIENT = """
+            { "resourceType": "Patient", "gender": "no-such-gender", "birthDate": "not-a-date" }
+            """;
+
+    @Test
+    void language_changesTheMessagesOfThatRequestOnly() throws Exception {
+        var body = INVALID_PATIENT.getBytes(StandardCharsets.UTF_8);
+        var before = post("/$validate", body).getBody();
+        var german = post("/$validate?language=de", body).getBody();
+        var after = post("/$validate", body).getBody();
+
+        assertFalse(before.equals(german), "expected translated messages with language=de, got: " + german);
+        assertEquals(before, after, "the language of one request must not leak into the next one");
+
+        var parameters = """
+                {
+                  "resourceType": "Parameters",
+                  "parameter": [
+                    { "name": "resource", "resource": %s },
+                    { "name": "language", "valueCode": "de" }
+                  ]
+                }
+                """.formatted(INVALID_PATIENT);
+        var fromBody =
+                post("/$validate", parameters.getBytes(StandardCharsets.UTF_8)).getBody();
+        assertEquals(german, fromBody, "language in a Parameters body must work like the query parameter");
+    }
+
+    @Test
+    void language_invalidTag_returns400() throws Exception {
+        var response = post("/$validate?language=not_a_language!", loadPatient());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(errorDiagnostics(response).contains("language"));
     }
 
     private static String operationDefinition(JsonNode node, String operationName) {

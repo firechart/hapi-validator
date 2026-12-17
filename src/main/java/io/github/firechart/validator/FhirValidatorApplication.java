@@ -171,6 +171,9 @@ public class FhirValidatorApplication {
             }
         }
         engineParameters.setIgs(igs);
+        if (configuration.sct != null && !configuration.sct.isBlank()) {
+            engineParameters.setSnomedCT(configuration.sct.trim());
+        }
 
         if (withTx) {
             engineParameters.setTxServer(configuration.txServer);
@@ -189,7 +192,8 @@ public class FhirValidatorApplication {
         // so per-request values (terminology, level, profiles) are never read from here.
         var validatorParameters = new InstanceValidatorParameters();
         validatorParameters.setAllowExampleUrls(true);
-        validatorParameters.setUnknownCodeSystemsCauseErrors(false);
+        validatorParameters.setUnknownCodeSystemsCauseErrors(
+                Boolean.TRUE.equals(configuration.unknownCodeSystemsCauseErrors));
 
         // ValidationService's no-arg constructor was removed in HAPI 6.9+; we don't use IG
         // rendering or a session cache, so a plain default RendererFactory is enough.
@@ -257,7 +261,12 @@ public class FhirValidatorApplication {
             var engines = new ArrayList<ValidationEngine>();
             for (int i = 0; i < poolSize; i++) {
                 log.info("Initializing validation engine {}/{}", i + 1, poolSize);
-                engines.add(createValidationEngine(loggingService, fhirVersion, withTx));
+                if (i > 0 && !Boolean.FALSE.equals(configuration.cloneEngines)) {
+                    // The copy has its own context (indexes, locks) and shares the loaded resources.
+                    engines.add(new ValidationEngine(engines.getFirst()));
+                } else {
+                    engines.add(createValidationEngine(loggingService, fhirVersion, withTx));
+                }
             }
 
             log.info("Validation engine pool initialized ({} engines)", poolSize);
@@ -265,7 +274,15 @@ public class FhirValidatorApplication {
             log.info("Tx server: {}", configuration.txServer);
             log.info("Tx log: {}", configuration.txLog);
 
-            return new ValidationEnginePool(engines);
+            int queueSize = configuration.queueSize != null
+                    ? configuration.queueSize
+                    : poolSize * ValidationEnginePool.DEFAULT_QUEUE_PER_ENGINE;
+            var acquireTimeout = configuration.acquireTimeout != null
+                    ? configuration.acquireTimeout
+                    : ValidationEnginePool.DEFAULT_ACQUIRE_TIMEOUT;
+            log.info("Queue size: {}, acquire timeout: {}", queueSize, acquireTimeout);
+
+            return new ValidationEnginePool(engines, queueSize, acquireTimeout);
         } catch (Exception ex) {
             log.error("Failed to initialize validation engine pool", ex);
             throw ex;

@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hl7.fhir.model.utilities.formats.FhirFormat;
@@ -110,9 +111,7 @@ public class FhirValidator {
     ///
     /// {@code allowExampleUrls}/{@code unknownCodeSystemsCauseErrors} never vary per request, so
     /// they are set once as engine-level defaults (see the engine builders) rather than here.
-    /// HAPI 6.8.x's {@link ValidationEngine#getValidator(FhirFormat)} has no overload
-    /// taking per-call {@link InstanceValidatorParameters}, so the only per-request override
-    /// (the minimum issue level) is applied directly on the returned validator's settings.
+    /// The per-request overrides are applied directly on the returned validator.
     private InstanceValidator configure(ValidationEngine engine, FhirValidationRequestOptions options)
             throws IOException {
         InstanceValidator validator = engine.getValidator(FhirFormat.JSON);
@@ -123,6 +122,22 @@ public class FhirValidator {
             validator.setNoTerminologyChecks(true);
         }
         validator.getSettings().setDisplayWarningMode(true);
+
+        // Language. The validation language (display names in terminology checks) belongs to the
+        // validator created above. The locale of the messages belongs to the engine's context,
+        // which this request owns until the engine is released, and it is set on every request -
+        // never left over from the previous one. The context derives the display language it
+        // sends to the terminology server from the same locale.
+        var language = options.language != null ? options.language : engine.getLanguage();
+        Locale locale;
+        if (language != null && !language.isBlank()) {
+            validator.setValidationLanguage(language);
+            locale = Locale.forLanguageTag(language);
+        } else {
+            // English unless asked otherwise - not the locale of the machine the service runs on.
+            locale = Locale.ENGLISH;
+        }
+        engine.getContext().setLocale(locale);
         return validator;
     }
 

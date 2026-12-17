@@ -1,39 +1,45 @@
 server:
-  port: 8080
+  port: 8080                                                         # HTTP port
 
 spring:
   application:
-    name: validator-service
+    name: validator-service                                          # Application name (logs, /info)
 
 validator:
-  sv: '4.0.1'
-  ig:
-    - 'hl7.fhir.uv.ips#2.0.1'
-    - 'hl7.fhir.us.core#9.0.0'
+  sv: '4.0.1'                                                        # FHIR version (only R4 is supported)
+  ig:                                                                # FHIR packages to load, as name#version
+    - 'hl7.fhir.uv.ips#2.0.1'                                        # International Patient Summary
+    - 'hl7.fhir.us.core#9.0.0'                                       # US Core
 
-  # tx-server: 'https://terminology.example.org/fhir'
-  # tx-log: /logs/tx.log
-  locale: en
-  remove-text: true
-  # If not set, the number of validation engines equals to the number of vCPU
-  poolSize: 1
+  # tx-server: 'https://terminology.example.org/fhir'                # Terminology server; none = no terminology checks
+  # tx-log: /logs/tx.log                                             # Log of the terminology server calls
+  # tx-cache: /data/tx-cache                                         # Folder for the terminology cache
+  # language: de                                                     # Default language of messages and display names (en)
+  # sct: us                                                          # SNOMED CT edition: code or alias (intl, us, ...)
+  unknown-codesystems-cause-errors: false                            # Unknown code system: error (true) or warning
+  remove-text: true                                                  # Leave the narrative out of the OperationOutcome
+  poolSize: 1                                                        # Validation engines; default = number of CPU cores
+  cloneEngines: true                                                 # Engines 2..N are copies of the first (fast start)
+  # queueSize: 8                                                     # Requests that may wait for an engine (8 per engine)
+  acquireTimeout: 30s                                                # Longest wait for a free engine, then 503
 
 # OpenTelemetry (OpenTelemetry Spring Boot starter).
 # Only metrics and logs are exported; traces are disabled.
 otel:
+  # sdk:
+  #   disabled: true                                                 # Turns OpenTelemetry off completely
   service:
-    name: validator-service
+    name: validator-service                                          # service.name of the exported telemetry
   resource:
     attributes:
-      service.instance.id: validator-service
+      service.instance.id: validator-service                         # Distinguishes the instances of the service
   exporter:
     otlp:
-      endpoint: 'http://otel-collector.example.org:4318'
-      protocol: 'http/protobuf'
+      endpoint: 'http://otel-collector.example.org:4318'             # OTLP collector
+      protocol: 'http/protobuf'                                      # http/protobuf | grpc
   traces:
-    exporter: none # none | otlp
+    exporter: none                                                   # none | otlp
   metrics:
-    exporter: otlp # none | otlp
+    exporter: otlp                                                   # none | otlp
   logs:
-    exporter: otlp # none | otlp
-
+    exporter: otlp                                                   # none | otlp
