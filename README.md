@@ -17,7 +17,7 @@ engine, built for throughput.
 - [Fetching FHIR packages (proxy and truststore)](#fetching-fhir-packages-proxy-and-truststore)
 - [Health and info](#health-and-info)
 - [Observability](#observability)
-- [Docker](#docker)
+- [Docker](#docker-1)
 - [Recommendations](#recommendations)
 - [Development](#development)
 - [Performance testing](#performance-testing)
@@ -65,10 +65,27 @@ soon as another request waits, so under load every bundle uses one engine.
 
 ## Quick start
 
+### Docker
+
+The released images are published as `ghcr.io/firechart/hapi-validator`:
+
+```bash
+docker run -p 8080:8080 ghcr.io/firechart/hapi-validator:0.1.0
+```
+
+Without a tag (`ghcr.io/firechart/hapi-validator`) Docker takes the latest release. For the
+configuration, the volumes and the health probes of a container see [Docker](#docker-1).
+
+### Java command line
+
+With JDK 25 (see [Requirements](#requirements)), build the service and start the JAR:
+
 ```bash
 ./mvnw clean package
 java -XX:-DontCompileHugeMethods -jar target/validator-service-<version>.jar
 ```
+
+### First request
 
 The service listens on port 8080. Startup takes from half a minute to several minutes: the
 packages are downloaded on the first run and loaded into the first engine (about 30 s with the
@@ -391,6 +408,10 @@ whole validation, calls to the terminology server included, so the throughput of
 cannot exceed pool size / time per resource.
 
 ## Docker
+
+The released images are `ghcr.io/firechart/hapi-validator:<version>` (see
+[Quick start](#docker)). The examples below use an image built locally; with a released one, put
+its name in place of `validator-service`.
 
 The [Dockerfile](Dockerfile) builds a runtime image from a JAR that was built beforehand:
 
