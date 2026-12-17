@@ -76,6 +76,24 @@ docker run -p 8080:8080 ghcr.io/firechart/hapi-validator:0.2.0
 Without a tag (`ghcr.io/firechart/hapi-validator`) Docker takes the latest release. For the
 configuration, the volumes and the health probes of a container see [Docker](#docker-1).
 
+### Docker Compose
+
+[docker-compose.yaml](docker-compose.yaml) runs the same released image, with volumes for the
+downloaded FHIR packages and the terminology cache, and a health check. It builds nothing: the
+file alone is enough.
+
+```bash
+curl -O https://raw.githubusercontent.com/firechart/hapi-validator/main/docker-compose.yaml
+docker compose up -d
+docker compose logs -f      # follow the startup
+```
+
+The service is ready when `docker compose ps` shows it as `healthy`. Settings are environment
+variables in that file. It starts 2 validation engines (`VALIDATOR_POOLSIZE`; comment the line
+out to use all CPU cores), and its commented lines show the other usual settings (packages,
+terminology server). `VALIDATOR_PORT=9090 docker compose up -d` publishes another port, and
+`VALIDATOR_VERSION=0.2.0` pins a release instead of the latest one.
+
 ### Java command line
 
 With JDK 25 (see [Requirements](#requirements)), build the service and start the JAR:
@@ -211,7 +229,7 @@ differs from the defaults below and lists the other settings as comments, each w
 Property names are matched loosely (Spring Boot relaxed binding): `validator.tx-server` and
 `validator.txServer`, or `validator.poolSize` and `validator.pool-size`, are the same property.
 As environment variables, write them in upper case with `_` instead of `.` and without dashes:
-`VALIDATOR_TXSERVER`, `VALIDATOR_POOLSIZE`, `VALIDATOR_IG_0_` for the first package of the list.
+`VALIDATOR_TXSERVER`, `VALIDATOR_POOLSIZE`, `VALIDATOR_IG_0` for the first package of the list.
 
 The packages loaded by default:
 
@@ -513,7 +531,7 @@ docker run -p 8080:8080 \
   validator-service
 ```
 
-The same with Docker Compose:
+The same with Docker Compose (a complete file is [docker-compose.yaml](docker-compose.yaml)):
 
 ```yaml
 services:

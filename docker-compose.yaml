@@ -1,0 +1,48 @@
+# Runs the released image of the validator service. Nothing is built here.
+#
+#   docker compose up -d          start; the first start downloads the FHIR packages (a few minutes)
+#   docker compose logs -f        follow the startup
+#   docker compose down           stop; add -v to remove the volumes as well
+#
+# Then open http://localhost:8080 (the web page) or POST a resource to http://localhost:8080/$validate.
+# Settings of the service are environment variables here; see README, section Configuration.
+
+services:
+  validator:
+    # The latest release. For a deployment pin a version, e.g. ghcr.io/firechart/hapi-validator:0.2.0
+    image: ghcr.io/firechart/hapi-validator:${VALIDATOR_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${VALIDATOR_PORT:-8080}:8080"
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx4g                                       # Heap; see README, section Requirements
+      # VALIDATOR_IG_0: hl7.fhir.us.core#9.0.0                        # FHIR packages to load instead of the default ones
+      VALIDATOR_POOLSIZE: 2                                           # Validation engines; comment it out to use all CPU cores
+      # VALIDATOR_TXSERVER: https://terminology.example.org/fhir      # Terminology server (default: none)
+      # VALIDATOR_TXCACHE: /data/tx-cache                             # Keep the terminology cache in the volume below
+      # VALIDATOR_TXLOG: /data/tx-log/tx.log                          # Log of the terminology server calls
+      OTEL_SDK_DISABLED: "true"                                       # No telemetry export; remove to configure OTEL_*
+    volumes:
+      - validator-packages:/home/validator/.fhir/packages             # Downloaded FHIR packages: the next start is fast
+      - validator-tx-cache:/data/tx-cache                             # Terminology cache
+      - validator-tx-log:/data/tx-log                                 # Terminology log
+      # - ./application.yaml:/app/config/application.yaml:ro          # Your own configuration file
+    healthcheck:
+      # The image has no curl or wget: the readiness probe is asked with bash alone.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/localhost/8080 &&
+          printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 &&
+          head -1 <&3 | grep -q ' 200'
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m                                               # The packages are loaded before the port opens
+
+volumes:
+  validator-packages:
+  validator-tx-cache:
+  validator-tx-log:
