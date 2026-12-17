@@ -281,7 +281,10 @@ public class FhirValidatorApplication {
             if (configuration.poolSize != null) {
                 poolSize = configuration.poolSize;
             }
-            log.info("Detected {} CPU core(s) — initializing {} validation engine(s) sequentially", poolSize, poolSize);
+            log.info(
+                    "Initializing {} validation engine(s) ({} CPU core(s) available)",
+                    poolSize,
+                    Runtime.getRuntime().availableProcessors());
 
             var engines = new ArrayList<ValidationEngine>();
             for (int i = 0; i < poolSize; i++) {

@@ -5,6 +5,17 @@ spring:
   application:
     name: validator-service                                          # Application name (logs, /info)
 
+# Health endpoints: /actuator/health, /actuator/health/liveness, /actuator/health/readiness.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health                                              # Actuator endpoints served over HTTP
+  endpoint:
+    health:
+      probes:
+        enabled: true                                                # Liveness and readiness, also outside Kubernetes
+
 validator:
   sv: '4.0.1'                                                        # FHIR version (only R4 is supported)
   ig:                                                                # FHIR packages to load, as name#version
@@ -16,13 +27,13 @@ validator:
   # tx-cache: /data/tx-cache                                         # Folder for the terminology cache
   # language: de                                                     # Default language of messages and display names (en)
   # sct: us                                                          # SNOMED CT edition: code or alias (intl, us, ...)
-  unknown-codesystems-cause-errors: false                            # Unknown code system: error (true) or warning
+  # unknown-codesystems-cause-errors: true                           # Unknown code system is an error (default: warning)
   remove-text: true                                                  # Leave the narrative out of the OperationOutcome
-  poolSize: 1                                                        # Validation engines; default = number of CPU cores
-  cloneEngines: true                                                 # Engines 2..N are copies of the first (fast start)
+  # poolSize: 4                                                      # Validation engines (default: number of CPU cores)
+  # cloneEngines: false                                              # Every engine loads the packages itself (default: copies)
   # bundleParallelism: 1                                             # Most engines per $validate-bundle (pool size)
   # queueSize: 8                                                     # Requests that may wait for an engine (8 per engine)
-  acquireTimeout: 30s                                                # Longest wait for a free engine, then 503
+  # acquireTimeout: 10s                                              # Longest wait for a free engine, then 503 (30s)
 
 # OpenTelemetry (OpenTelemetry Spring Boot starter).
 # Metrics and logs are exported; traces are off until traces.exporter is set to otlp.

@@ -10,6 +10,7 @@ import io.github.firechart.validator.FhirOperations;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -303,6 +304,17 @@ class ValidateEndpointIT {
             enginePool.release(engine);
         }
         assertEquals(HttpStatus.OK, post("/$validate", loadPatient()).getStatusCode());
+    }
+
+    @Test
+    void health_probesAreUp() throws Exception {
+        for (var path : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness")) {
+            var response = get(path);
+            assertEquals(HttpStatus.OK, response.getStatusCode(), path);
+            assertEquals("UP", MAPPER.readTree(response.getBody()).get("status").asText(), path);
+        }
+        // Nothing but health is exposed.
+        assertEquals(HttpStatus.NOT_FOUND, get("/actuator/env").getStatusCode());
     }
 
     @Test

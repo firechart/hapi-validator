@@ -98,6 +98,7 @@ system level, always need the resource in the request body, and take extra param
 | `POST` | `/validateResource`              | Same as `/$validate`, for the Blaze [external validator](https://blaze-server.org/validation/external-validator.html) contract: set `EXTERN_VALIDATOR_URL` of Blaze to the base URL of this service. |
 | `GET`  | `/metadata`                      | `CapabilityStatement`: the operations, the resource types and the loaded implementation guides. |
 | `GET`  | `/OperationDefinition/{id}`      | Definition of an operation: `validate` or `validate-bundle`.                                 |
+| `GET`  | `/actuator/health`               | Health of the service; `/actuator/health/liveness` and `/actuator/health/readiness` are the probes for an orchestrator. |
 | `GET`  | `/info`                          | Configuration and build information (JSON).                                                  |
 | `GET`  | `/`                              | HTML home page.                                                                              |
 | `GET`  | `/swagger-ui/index.html`         | Swagger UI.                                                                                  |
@@ -127,7 +128,7 @@ Settings come from `application.yaml` or from command-line arguments. The defaul
 | `server.port`             | HTTP port (default `8080`).                                                             |
 | `validator.sv`            | FHIR version (default `4.0.1`; only R4 is supported).                                   |
 | `validator.ig`            | FHIR packages to load, as `name#version`. Their dependencies are loaded automatically.  |
-| `validator.poolSize`      | Number of validation engines. Defaults to the number of CPU cores; `1` in the bundled `application.yaml`. |
+| `validator.poolSize`      | Number of validation engines. Default: the number of CPU cores available to the JVM (in a container, its CPU limit). |
 | `validator.cloneEngines`  | Default `true`: engines 2..N are copies of the first one and share its loaded definitions. `false`: every engine loads the packages itself. See [Recommendations](#cloned-engines). |
 | `validator.bundleParallelism` | The most engines one `$validate-bundle` request may use. Default: the pool size; `1` validates the entries one after another. |
 | `validator.queueSize`     | How many requests may wait for a free engine; further ones get 503. Default: 8 per engine. |
@@ -154,7 +155,6 @@ validator:
   ig:
     - 'hl7.fhir.uv.ips#2.0.1'    # International Patient Summary
     - 'hl7.fhir.us.core#9.0.0'   # US Core
-  poolSize: 1
 ```
 
 They are examples; replace them with the packages you validate against. The same settings as
@@ -180,6 +180,8 @@ java -jar validator-service.jar --spring.config.additional-location=file:/path/t
 `spring.config.additional-location` overrides the bundled defaults and keeps the rest;
 `spring.config.location` replaces them completely. Both can also be set as JVM options or as
 environment variables (`SPRING_CONFIG_ADDITIONAL_LOCATION`).
+
+For the Docker image see [Configuration file](#configuration-file).
 
 ## Fetching FHIR packages (proxy and truststore)
 
@@ -322,9 +324,128 @@ docker run -p 8080:8080 -e JAVA_TOOL_OPTIONS=-Xmx4g validator-service
 - The image is based on `eclipse-temurin:25-jre-noble` and runs as an unprivileged user.
 - JVM options (heap, proxy, truststore) go into `JAVA_TOOL_OPTIONS`.
 - Settings are passed as environment variables or as a mounted `application.yaml`
-  (`/app/config/application.yaml`).
-- The package cache is in `/home/validator/.fhir`. Mount a volume there to keep the downloaded
-  packages between restarts.
+  (see [below](#configuration-file)).
+- The service runs as the user `validator` (uid 10001).
+
+### Configuration file
+
+To keep the configuration outside of the image, mount your own `application.yaml` at
+`/app/config/application.yaml`. The service reads it automatically, no option is needed:
+
+```bash
+docker run -p 8080:8080 \
+  -v /srv/validator/application.yaml:/app/config/application.yaml:ro \
+  validator-service
+```
+
+```yaml
+# docker-compose.yaml
+services:
+  validator:
+    image: validator-service
+    ports: ["8080:8080"]
+    volumes:
+      - ./application.yaml:/app/config/application.yaml:ro
+```
+
+The file needs only the settings you change; everything else keeps the defaults of the bundled
+`application.yaml`. A list is replaced as a whole: if the file has `validator.ig`, only the
+packages listed there are loaded.
+
+```yaml
+validator:
+  poolSize: 4
+  ig:
+    - 'hl7.fhir.us.core#9.0.0'
+  tx-server: 'https://terminology.example.org/fhir'
+  tx-cache: /data/tx-cache
+```
+
+Mount the file, not a volume of its own over `/app/config`: a named volume there would be empty
+and hide nothing, but also bring no file. In Kubernetes the same path is the mount point of a
+ConfigMap with the key `application.yaml`. Environment variables override the file.
+
+### Volumes
+
+A container loses what the service writes when it is removed. Three directories are worth
+keeping in volumes:
+
+| Directory in the container       | Content | Setting |
+|----------------------------------|---------|---------|
+| `/home/validator/.fhir/packages` | FHIR package cache: the downloaded packages. Without a volume they are downloaded again on every start of a new container. | fixed (`~/.fhir/packages`) |
+| `/data/tx-cache`                 | Terminology cache: answers of the terminology server. Without a volume every new container asks the server again. | `validator.tx-cache` |
+| `/data/tx-log`                   | Log of the calls to the terminology server. | `validator.tx-log` (a file in that directory) |
+
+The terminology cache and log are used only when a terminology server is configured, and only
+at the paths you set; the log file must end with `.log`, `.txt`, `.htm` or `.html`.
+
+```bash
+docker run -p 8080:8080 \
+  -e JAVA_TOOL_OPTIONS=-Xmx4g \
+  -e VALIDATOR_TXSERVER=https://terminology.example.org/fhir \
+  -e VALIDATOR_TXCACHE=/data/tx-cache \
+  -e VALIDATOR_TXLOG=/data/tx-log/tx.log \
+  -v validator-packages:/home/validator/.fhir/packages \
+  -v validator-tx-cache:/data/tx-cache \
+  -v validator-tx-log:/data/tx-log \
+  validator-service
+```
+
+The same with Docker Compose:
+
+```yaml
+services:
+  validator:
+    image: validator-service
+    ports: ["8080:8080"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx4g
+      VALIDATOR_TXSERVER: https://terminology.example.org/fhir
+      VALIDATOR_TXCACHE: /data/tx-cache
+      VALIDATOR_TXLOG: /data/tx-log/tx.log
+    volumes:
+      - validator-packages:/home/validator/.fhir/packages
+      - validator-tx-cache:/data/tx-cache
+      - validator-tx-log:/data/tx-log
+
+volumes:
+  validator-packages:
+  validator-tx-cache:
+  validator-tx-log:
+```
+
+Named volumes take the owner of these directories from the image, so the service can write to
+them. A host directory mounted instead (`-v /srv/validator/packages:/home/validator/.fhir/packages`)
+keeps the owner it has on the host: make it writable for uid 10001
+(`chown -R 10001 /srv/validator/packages`).
+
+The package cache can also be filled in advance: a volume that already holds the packages lets
+the service start without access to the package registries.
+
+### Health probes
+
+`GET /actuator/health/readiness` and `GET /actuator/health/liveness` answer `200` with
+`{"status":"UP"}`. The HTTP port opens only after the packages are loaded and the engine pool is
+ready, so until then the probes get no connection at all; give the startup enough time
+(half a minute with the default packages, several minutes on the first run, when the packages
+are downloaded). For Kubernetes:
+
+```yaml
+startupProbe:
+  httpGet: { path: /actuator/health/readiness, port: 8080 }
+  periodSeconds: 5
+  failureThreshold: 120        # up to 10 minutes to start
+readinessProbe:
+  httpGet: { path: /actuator/health/readiness, port: 8080 }
+  periodSeconds: 10
+livenessProbe:
+  httpGet: { path: /actuator/health/liveness, port: 8080 }
+  periodSeconds: 10
+```
+
+The probes do not depend on the load: a service whose engines are all busy is still ready, and
+answers the requests it cannot take with `503` (see [Recommendations](#pool-size-and-overload)).
+Only the health endpoint of Spring Boot Actuator is exposed.
 
 Release tags (`vX.Y.Z` on `main`) publish the image as `ghcr.io/firechart/hapi-validator`.
 

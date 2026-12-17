@@ -3,9 +3,15 @@
 #   docker build -t validator-service .
 FROM eclipse-temurin:25-jre-noble
 
-# Run as an unprivileged user. Its home directory holds the FHIR package cache (~/.fhir),
-# which the validator fills on startup; mount a volume there to keep it between restarts.
-RUN useradd --system --create-home --uid 10001 validator
+# Run as an unprivileged user. The directories below are the mount points for volumes (see
+# README, section Docker); they exist in the image and belong to that user, so that a named
+# volume mounted there is writable for it:
+#   /home/validator/.fhir/packages   FHIR package cache, filled on startup
+#   /data/tx-cache                   terminology cache   (validator.tx-cache)
+#   /data/tx-log                     terminology log     (validator.tx-log)
+RUN useradd --system --create-home --uid 10001 validator \
+    && mkdir -p /home/validator/.fhir/packages /data/tx-cache /data/tx-log \
+    && chown -R validator:validator /home/validator/.fhir /data
 USER validator
 WORKDIR /app
 
