@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.hl7.fhir.model.core.StructureDefinition;
 import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.r4.formats.IParser;
 import org.hl7.fhir.r4.formats.JsonParser;
@@ -114,7 +116,21 @@ public class FhirValidator {
     /// The per-request overrides are applied directly on the returned validator.
     private InstanceValidator configure(ValidationEngine engine, FhirValidationRequestOptions options)
             throws IOException {
+        // Language. The locale of the messages belongs to the engine's context, which this request
+        // owns until the engine is released. getValidator() applies the locale of the engine to
+        // the context on every call, so it is set on the engine first - once per request, never
+        // left over from the previous one. The context derives the display language it sends to
+        // the terminology server from the same locale.
+        var language = options.language != null ? options.language : engine.getLanguage();
+        boolean hasLanguage = language != null && !language.isBlank();
+        // English unless asked otherwise - not the locale of the machine the service runs on.
+        engine.setLocale(hasLanguage ? Locale.forLanguageTag(language) : Locale.ENGLISH);
+
         InstanceValidator validator = engine.getValidator(FhirFormat.JSON);
+        if (hasLanguage) {
+            // The validation language (display names in terminology checks) belongs to the validator.
+            validator.setValidationLanguage(language);
+        }
         if (options.validationLevel != null) {
             validator.getSettings().setLevel(options.validationLevel);
         }
@@ -122,22 +138,6 @@ public class FhirValidator {
             validator.setNoTerminologyChecks(true);
         }
         validator.getSettings().setDisplayWarningMode(true);
-
-        // Language. The validation language (display names in terminology checks) belongs to the
-        // validator created above. The locale of the messages belongs to the engine's context,
-        // which this request owns until the engine is released, and it is set on every request -
-        // never left over from the previous one. The context derives the display language it
-        // sends to the terminology server from the same locale.
-        var language = options.language != null ? options.language : engine.getLanguage();
-        Locale locale;
-        if (language != null && !language.isBlank()) {
-            validator.setValidationLanguage(language);
-            locale = Locale.forLanguageTag(language);
-        } else {
-            // English unless asked otherwise - not the locale of the machine the service runs on.
-            locale = Locale.ENGLISH;
-        }
-        engine.getContext().setLocale(locale);
         return validator;
     }
 
@@ -156,67 +156,150 @@ public class FhirValidator {
             throw new IllegalArgumentException("Bundle cannot be null");
         }
 
+        var entries = FhirUtil.splitBundle(requestBundle);
+        boolean removeText = configuration.removeText != null && configuration.removeText;
+        // One slot per entry: workers write only the slots of the entries they took, so the response
+        // keeps the order of the request without any locking.
+        var responseEntries = new Bundle.BundleEntryComponent[entries.size()];
+        var nextEntry = new AtomicInteger();
+
+        int maxEngines = configuration.bundleParallelism != null ? configuration.bundleParallelism : enginePool.size();
+        maxEngines = Math.min(maxEngines, entries.size() / MIN_ENTRIES_PER_ENGINE);
+
+        var helpers = new ArrayList<Thread>();
         var engine = enginePool.acquire();
         try {
-            var validator = configure(engine, options);
-
-            var parserR4 = new JsonParser();
-            boolean removeText = configuration.removeText != null && configuration.removeText;
-
-            // Result
-            var responseBundle = new Bundle();
-            responseBundle.setType(Bundle.BundleType.BATCHRESPONSE);
-
-            var entries = FhirUtil.splitBundle(requestBundle);
-            // Same for every entry in this request; resolve once instead of per entry.
-            var profiles = engine.asSdList(options.profileList);
-
-            // Validates every entry individually
-            for (var entry : entries) {
-                var messages = new ArrayList<ValidationMessage>();
-
-                OperationOutcome ooR4;
-                boolean isValid = true;
-                try {
-                    // Strip narrative before parsing: HAPI XHTML-parses text.div during the load
-                    // phase under ValidationPolicy.EVERYTHING; removing it cuts that cost entirely.
-                    var inputBytes = FhirUtil.stripNarrative(entry.resourceByteArray);
-                    validator.validate(null, messages, new ByteArrayInputStream(inputBytes), FhirFormat.JSON, profiles);
-                    ooR4 = messagesToR4Outcome(messages);
-                    for (var message : messages) {
-                        if (message.isError()) {
-                            isValid = false;
-                            break;
-                        }
+            // Helpers take only engines that are free right now, and give them back as soon as
+            // another request waits (see validateEntries): a bundle speeds up on an idle service
+            // and falls back to one engine on a busy one.
+            for (int i = 1; i < maxEngines; i++) {
+                var helperEngine = enginePool.tryAcquire();
+                if (helperEngine == null) break;
+                helpers.add(Thread.ofVirtual().name("bundle-helper-" + i).start(() -> {
+                    try {
+                        validateEntries(helperEngine, options, entries, responseEntries, nextEntry, removeText, true);
+                    } catch (Throwable t) {
+                        // The entries this helper did not finish are validated below.
+                        log.warn("FhirValidator::validateBundleR4Lax - helper stopped: {}", String.valueOf(t));
+                    } finally {
+                        enginePool.release(helperEngine);
                     }
-                } catch (Exception th) {
-                    ooR4 = FhirUtil.exceptionToOutcome(th);
-                    isValid = false;
-                }
+                }));
+            }
 
-                if (removeText) {
-                    ooR4.setText(null);
+            String times;
+            try {
+                times = validateEntries(engine, options, entries, responseEntries, nextEntry, removeText, false);
+            } finally {
+                for (var helper : helpers) {
+                    joinUninterruptibly(helper);
                 }
-
-                // Populate Bundle.entry.response.outcome
-                var responseEntry = responseBundle.addEntry();
-                responseEntry.setFullUrl(entry.getFullUrl());
-                responseEntry.setResponse(new Bundle.BundleEntryResponseComponent());
-                responseEntry.getResponse().setOutcome(ooR4);
-                if (isValid) {
-                    responseEntry.getResponse().setStatus("200");
-                } else {
-                    responseEntry.getResponse().setStatus("400");
+            }
+            // Entries that a failed helper took and did not finish.
+            for (int i = 0; i < responseEntries.length; i++) {
+                if (responseEntries[i] == null) {
+                    var validator = configure(engine, options);
+                    responseEntries[i] =
+                            validateEntry(validator, entries.get(i), engine.asSdList(options.profileList), removeText);
                 }
             }
 
-            log.info("FhirValidator::validateBundleR4Lax - {}", validator.reportTimes());
+            log.info(
+                    "FhirValidator::validateBundleR4Lax - {} entries, {} engine(s), {}",
+                    entries.size(),
+                    helpers.size() + 1,
+                    times);
 
+            var responseBundle = new Bundle();
+            responseBundle.setType(Bundle.BundleType.BATCHRESPONSE);
+            for (var responseEntry : responseEntries) {
+                responseBundle.addEntry(responseEntry);
+            }
             var result = new FhirValidationResult();
-            result.resourceBytes = parserR4.composeBytes(responseBundle);
+            result.resourceBytes = new JsonParser().composeBytes(responseBundle);
             return result;
         } finally {
             enginePool.release(engine);
+        }
+    }
+
+    /// A bundle gets one more engine for every this many entries; smaller bundles are not worth
+    /// the cost of setting up another validator.
+    private static final int MIN_ENTRIES_PER_ENGINE = 50;
+
+    /// Validates entries with the given engine until none are left: takes the next entry that no
+    /// other worker has taken and stores its response entry in the slot of that entry. A helper
+    /// also stops as soon as another request waits for an engine.
+    ///
+    /// @return the timing report of the validator
+    private String validateEntries(
+            ValidationEngine engine,
+            FhirValidationRequestOptions options,
+            List<FhirEntryLax> entries,
+            Bundle.BundleEntryComponent[] responseEntries,
+            AtomicInteger nextEntry,
+            boolean removeText,
+            boolean helper)
+            throws IOException {
+        var validator = configure(engine, options);
+        // Same for every entry in this request; resolve once per engine instead of per entry.
+        var profiles = engine.asSdList(options.profileList);
+        while (!(helper && enginePool.hasWaiters())) {
+            int index = nextEntry.getAndIncrement();
+            if (index >= entries.size()) break;
+            responseEntries[index] = validateEntry(validator, entries.get(index), profiles, removeText);
+        }
+        return validator.reportTimes();
+    }
+
+    /// Validates one entry and builds its response entry (Bundle.entry.response.outcome).
+    private static Bundle.BundleEntryComponent validateEntry(
+            InstanceValidator validator, FhirEntryLax entry, List<StructureDefinition> profiles, boolean removeText) {
+        var messages = new ArrayList<ValidationMessage>();
+
+        OperationOutcome ooR4;
+        boolean isValid = true;
+        try {
+            // Strip narrative before parsing: HAPI XHTML-parses text.div during the load
+            // phase under ValidationPolicy.EVERYTHING; removing it cuts that cost entirely.
+            var inputBytes = FhirUtil.stripNarrative(entry.resourceByteArray);
+            validator.validate(null, messages, new ByteArrayInputStream(inputBytes), FhirFormat.JSON, profiles);
+            ooR4 = messagesToR4Outcome(messages);
+            for (var message : messages) {
+                if (message.isError()) {
+                    isValid = false;
+                    break;
+                }
+            }
+        } catch (Exception th) {
+            ooR4 = FhirUtil.exceptionToOutcome(th);
+            isValid = false;
+        }
+
+        if (removeText) {
+            ooR4.setText(null);
+        }
+
+        var responseEntry = new Bundle.BundleEntryComponent();
+        responseEntry.setFullUrl(entry.getFullUrl());
+        responseEntry.setResponse(new Bundle.BundleEntryResponseComponent());
+        responseEntry.getResponse().setOutcome(ooR4);
+        responseEntry.getResponse().setStatus(isValid ? "200" : "400");
+        return responseEntry;
+    }
+
+    private static void joinUninterruptibly(Thread thread) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                thread.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 

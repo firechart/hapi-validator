@@ -46,8 +46,10 @@ By default only the first engine loads the packages. The others are copies of it
 loaded definitions, so a larger pool costs little memory and startup time
 (`validator.cloneEngines`).
 
-A bundle sent to `$validate-bundle` occupies one engine; its entries are validated one after
-another.
+The entries of a bundle sent to `$validate-bundle` are validated independently of each other,
+so a large bundle is spread over the engines that are free at that moment (one more engine per
+50 entries, at most `validator.bundleParallelism`). The additional engines are given back as
+soon as another request waits, so under load every bundle uses one engine.
 
 ## Requirements
 
@@ -126,6 +128,7 @@ Settings come from `application.yaml` or from command-line arguments. The defaul
 | `validator.ig`            | FHIR packages to load, as `name#version`. Their dependencies are loaded automatically.  |
 | `validator.poolSize`      | Number of validation engines. Defaults to the number of CPU cores; `1` in the bundled `application.yaml`. |
 | `validator.cloneEngines`  | Default `true`: engines 2..N are copies of the first one and share its loaded definitions. `false`: every engine loads the packages itself. See [Recommendations](#cloned-engines). |
+| `validator.bundleParallelism` | The most engines one `$validate-bundle` request may use. Default: the pool size; `1` validates the entries one after another. |
 | `validator.queueSize`     | How many requests may wait for a free engine; further ones get 503. Default: 8 per engine. |
 | `validator.acquireTimeout` | How long a request may wait for a free engine before it gets 503. Default `30s`.       |
 | `validator.tx-server`     | URL of a terminology server. When empty, terminology validation is off.                 |

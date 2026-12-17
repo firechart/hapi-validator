@@ -31,7 +31,11 @@ BUNDLE=src/test/resources/fhir/synthetic/Virginia_Abby_Donnelly_c43999c5-cc27-be
 BUNDLE_ENTRIES=745
 JAVA="$JAVA_HOME/bin/java"
 JCMD="$JAVA_HOME/bin/jcmd"
-JAR=$(ls -t target/validator-service-*.jar | head -1)
+# The repackaged JAR has a fixed timestamp (reproducible build), so the newest build is found by
+# the original JAR that Spring Boot keeps next to it.
+JAR=$(ls -t target/validator-service-*.jar.original | head -1)
+JAR=${JAR%.original}
+echo "JAR: $JAR"
 
 heap_used_mb() { # heap in use after a full GC, in MB
     "$JCMD" "$1" GC.run >/dev/null

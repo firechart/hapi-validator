@@ -230,6 +230,30 @@ resources claim no profile of either guide:
 - So the cost follows the amount of loaded definitions, not the profiles a resource is validated
   against. Which part of the validation becomes slower was not investigated.
 
+## Bundle entries on several engines, 2026-12-17
+
+`$validate-bundle` now spreads the entries of a bundle over the engines that are free at that
+moment (`validator.bundleParallelism`, by default the whole pool) and gives the extra engines
+back as soon as another request waits. Pool of 8 cloned engines, `-XX:-DontCompileHugeMethods`
+(`benchmark/run.sh benchmark/results-bundle-parallel.jsonl 8`).
+
+| Bundle of 745 entries | One engine per bundle | Entries on free engines |
+|-----------------------|----------------------:|------------------------:|
+| 1 client, p50, ms     | 704                   | 131                     |
+| 1 client, bundles/s   | 1.4                   | 7.5                     |
+| 8 clients, p50, ms    | 949                   | 906                     |
+| 8 clients, bundles/s  | 8.4                   | 8.7                     |
+
+Engines used per bundle over the whole run: 8 engines for 183 bundles (the single-client
+phase), 1 engine for 170, 2-4 engines for 51 (the 8-client phase).
+
+- A single bundle on an idle service is 5.4 times faster on 8 engines.
+- Under full load nothing changes: there are no free engines, and each bundle falls back to one.
+- Single resources in the same run: 249 requests/s with one client, 1863 with 8 (1719 in the
+  cloned-engines run above; the difference was not investigated).
+- The response is identical to that of one engine (integration test
+  `validateBundle_onSeveralEngines_givesTheSameResponseAsOnOne`).
+
 ## Planned measurements
 
 - Mixing heavy guides that do not share dependencies (the pair measured above shares most of

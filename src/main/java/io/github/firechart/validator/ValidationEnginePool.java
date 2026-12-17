@@ -42,6 +42,7 @@ public class ValidationEnginePool {
     private final int queueSize;
     private final Duration acquireTimeout;
     private final Semaphore admissions;
+    private final java.util.concurrent.atomic.AtomicInteger waiting = new java.util.concurrent.atomic.AtomicInteger();
 
     /// The default number of requests that may wait for an engine, per engine.
     public static final int DEFAULT_QUEUE_PER_ENGINE = 8;
@@ -108,12 +109,31 @@ public class ValidationEnginePool {
     ///
     /// @throws PoolBusyException if no engine became free within the acquire timeout
     public ValidationEngine acquire() throws InterruptedException {
-        var engine = queue.poll(acquireTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        var engine = queue.poll();
+        if (engine == null) {
+            waiting.incrementAndGet();
+            try {
+                engine = queue.poll(acquireTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            } finally {
+                waiting.decrementAndGet();
+            }
+        }
         if (engine == null) {
             throw new PoolBusyException("The service is overloaded: no validation engine became free within "
                     + acquireTimeout.toMillis() + " ms.");
         }
         return engine;
+    }
+
+    /// Returns an engine if one is free right now, otherwise {@code null}. Never waits. For work that
+    /// can use more engines but does not need them (see {@link FhirValidator#validateBundle}).
+    public ValidationEngine tryAcquire() {
+        return queue.poll();
+    }
+
+    /// Whether a request is waiting for an engine at this moment.
+    public boolean hasWaiters() {
+        return waiting.get() > 0;
     }
 
     /// Returns an engine to the pool. Must be called exactly once for every successful {@link #acquire()}.

@@ -72,6 +72,13 @@ public class FhirValidatorConfiguration {
     Integer poolSize;
 
     /**
+     * The most engines that one $validate-bundle request may use at the same time. Engines beyond the
+     * first are taken only while they are free and given back as soon as another request waits.
+     * If not set, the pool size; 1 validates the entries of a bundle one after another.
+     */
+    Integer bundleParallelism;
+
+    /**
      * How many requests may wait for a free engine. Further requests are rejected with 503.
      * If not set, 8 per engine.
      */

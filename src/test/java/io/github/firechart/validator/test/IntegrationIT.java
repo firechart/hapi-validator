@@ -44,7 +44,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 ///  1) Bundle splitting and validation of individual resources;
 ///  2) Validation using a terminology server (skipped if the server is unreachable);
 ///  3) Validation without a terminology server.
-@SpringBootTest
+@SpringBootTest(properties = "validator.poolSize=4")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Slf4j
 class IntegrationIT {
@@ -122,6 +122,29 @@ class IntegrationIT {
 
     /// Splits and validates a real, large transaction bundle (a synthetic patient record with
     /// ~750 entries) and asserts that the request/response entry counts stay in lock-step.
+    /// The entries of a bundle are validated by several engines at once (the pool has 4 here). The
+    /// response must be exactly the one that a single engine produces, entry by entry.
+    @Test
+    @Order(2)
+    void validateBundle_onSeveralEngines_givesTheSameResponseAsOnOne() throws Throwable {
+        var bundleBytes = loadResource(SYNTHETIC_BUNDLE);
+        var options = new FhirValidationRequestOptions();
+        options.setDisableTerminology(true);
+
+        var oneEngine = new FhirValidatorConfiguration();
+        oneEngine.setRemoveText(configuration.getRemoveText());
+        oneEngine.setBundleParallelism(1);
+        var expected = validator.validateBundle(bundleBytes, oneEngine, options);
+
+        for (int run = 0; run < 3; run++) {
+            var actual = validator.validateBundle(bundleBytes, configuration, options);
+            assertEquals(
+                    new String(expected.getResourceBytes(), StandardCharsets.UTF_8),
+                    new String(actual.getResourceBytes(), StandardCharsets.UTF_8),
+                    "parallel validation must not change the response");
+        }
+    }
+
     @Test
     @Order(2)
     void validateBundle_realBatchBundle_countMatches() throws Throwable {

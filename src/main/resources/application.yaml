@@ -20,6 +20,7 @@ validator:
   remove-text: true                                                  # Leave the narrative out of the OperationOutcome
   poolSize: 1                                                        # Validation engines; default = number of CPU cores
   cloneEngines: true                                                 # Engines 2..N are copies of the first (fast start)
+  # bundleParallelism: 1                                             # Most engines per $validate-bundle (pool size)
   # queueSize: 8                                                     # Requests that may wait for an engine (8 per engine)
   acquireTimeout: 30s                                                # Longest wait for a free engine, then 503
 
