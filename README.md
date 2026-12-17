@@ -70,7 +70,7 @@ soon as another request waits, so under load every bundle uses one engine.
 The released images are published as `ghcr.io/firechart/hapi-validator`:
 
 ```bash
-docker run -p 8080:8080 ghcr.io/firechart/hapi-validator:0.1.0
+docker run -p 8080:8080 ghcr.io/firechart/hapi-validator:0.2.0
 ```
 
 Without a tag (`ghcr.io/firechart/hapi-validator`) Docker takes the latest release. For the
@@ -118,7 +118,7 @@ system level, always need the resource in the request body, and take extra param
 | `GET`  | `/OperationDefinition/{id}`      | Definition of an operation: `validate` or `validate-bundle`.                                 |
 | `GET`  | `/actuator/health`               | Health of the service; `/actuator/health/liveness` and `/actuator/health/readiness` are the probes for an orchestrator. See [Health and info](#health-and-info). |
 | `GET`  | `/actuator/info`                 | What this instance is: versions, packages, terminology server, pool size (JSON).             |
-| `GET`  | `/`                              | HTML home page.                                                                              |
+| `GET`  | `/`                              | Web page: validate a resource in the browser. See [Web page](#web-page).                    |
 | `GET`  | `/swagger-ui/index.html`         | Swagger UI.                                                                                  |
 
 Request and response bodies are JSON (`application/fhir+json`, `application/json` or
@@ -136,6 +136,28 @@ parameters below. Errors, such as a malformed body, are returned as an `Operatio
 | `mode`     | body              | Accepted for compatibility with the standard operation.                                  |
 
 A query parameter takes precedence over the same parameter in the body.
+
+### Web page
+
+The service has a small web page at `/` for trying a resource by hand:
+
+- **Validate**: paste a resource into the editor (or open a file), set the parameters of
+  `$validate` if needed, and press *Validate* (or Ctrl+Enter). The returned `OperationOutcome` is
+  shown as a table: severity, message, FHIRPath location, line and column, issue type. A click
+  on a row puts the cursor on that place in the editor. The table can be filtered by severity
+  and by text; the request id shown above it finds the request in the logs and traces.
+- **About**: version, FHIR release, loaded packages, pool size and health of this instance, from
+  `/actuator/info` and `/actuator/health`.
+
+The page sends the resource only to the service it was loaded from and keeps nothing in the
+browser but the choice of the theme. It loads nothing from other hosts: the editor (CodeMirror)
+and the components (Basecoat) are part of the service, and a Content-Security-Policy forbids
+anything else.
+
+To tell where an issue is, every `OperationOutcome.issue` now carries the extensions the HL7
+validator uses: `operationoutcome-issue-line`, `operationoutcome-issue-col` (position in the
+JSON that was sent; for `$validate-bundle`, in the resource of the entry) and
+`operationoutcome-message-id`.
 
 ### Narrative
 
@@ -625,6 +647,25 @@ resources`), so it shows how many versions of the same dependency an instance en
 The integration tests load the default packages and take a few minutes. The version comes from
 git tags: a commit tagged `v1.2.3` builds version `1.2.3`, later commits build
 `1.2.4-alpha.0.N`.
+
+### Web page
+
+The page is plain HTML, CSS and JavaScript in
+[src/main/resources/static](src/main/resources/static): `index.html`, `assets/app.js` and
+`assets/app.css` are edited directly, there is no build step for them. Three files in `assets`
+are generated from npm packages and committed, so that the Maven build needs no Node:
+`editor.js` (CodeMirror 6), `basecoat.css` and `basecoat.js` (Basecoat, shadcn/ui components for
+plain HTML). To update them:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+While working on the page, start the service with
+`--spring.web.resources.static-locations=file:src/main/resources/static/` to see changes
+without rebuilding the JAR.
 
 ## Performance testing
 

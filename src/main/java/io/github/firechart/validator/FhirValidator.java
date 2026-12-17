@@ -15,6 +15,8 @@ import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.r4.formats.IParser;
 import org.hl7.fhir.r4.formats.JsonParser;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.CodeType;
+import org.hl7.fhir.r4.model.IntegerType;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.utilities.VersionUtilities;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
@@ -103,6 +105,11 @@ public class FhirValidator {
                 && message.getLocation().indexOf('.') < 0);
     }
 
+    private static final String EXT_ISSUE_LINE = "http://hl7.org/fhir/StructureDefinition/operationoutcome-issue-line";
+    private static final String EXT_ISSUE_COL = "http://hl7.org/fhir/StructureDefinition/operationoutcome-issue-col";
+    private static final String EXT_ISSUE_MESSAGE_ID =
+            "http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id";
+
     /// Builds an R4 {@link OperationOutcome} directly from validation messages, without any
     /// intermediate R5 model or version conversion step.
     protected static OperationOutcome messagesToR4Outcome(List<ValidationMessage> messages) {
@@ -117,6 +124,17 @@ public class FhirValidator {
             if (vm.getLocation() != null) {
                 issue.addExpression(vm.getLocation());
                 issue.addLocation(vm.getLocation());
+            }
+            // Where the issue is in the JSON that was sent (of the entry, for a Bundle), and which
+            // message of the validator it is: the extensions the HL7 validator itself uses.
+            if (vm.getLine() > 0) {
+                issue.addExtension(EXT_ISSUE_LINE, new IntegerType(vm.getLine()));
+                if (vm.getCol() > 0) {
+                    issue.addExtension(EXT_ISSUE_COL, new IntegerType(vm.getCol()));
+                }
+            }
+            if (vm.getMessageId() != null && !vm.getMessageId().isBlank()) {
+                issue.addExtension(EXT_ISSUE_MESSAGE_ID, new CodeType(vm.getMessageId()));
             }
         }
         if (!op.hasIssue()) {

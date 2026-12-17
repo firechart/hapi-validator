@@ -1,6 +1,5 @@
 package io.github.firechart.validator;
 
-import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -21,7 +20,6 @@ import org.hl7.fhir.r4.model.ResourceType;
 import org.hl7.fhir.validation.service.utils.ValidationLevel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -72,40 +70,6 @@ public class FhirValidationController {
                     "Request body exceeds maximum allowed size of " + MAX_REQUEST_BYTES + " bytes");
         }
         return bytes;
-    }
-
-    @Hidden
-    @GetMapping(
-            value = "/",
-            produces = {MediaType.TEXT_HTML_VALUE})
-    public String index() {
-        // Read values from the shared configuration into locals; never mutate the
-        // shared singleton from a request handler.
-        var txServer = configuration.txServer == null ? "" : configuration.txServer;
-
-        var fhirVersion = configuration.sv;
-        if (fhirVersion == null) fhirVersion = "4.0.1";
-
-        var appVersion = ApplicationProperties.getAppVersion();
-
-        String result = "<html><head><title>FHIR VALIDATOR REST API</title>"
-                + "<link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css'>"
-                + "</head>"
-                + "<body><div class='container'><h1 class='h1'>FHIR REST API validator</h1>"
-                + "<h3>"
-                + appVersion + "</h3>" + "<div class='mt-2 mb-2'><strong>Configuration</strong></div>"
-                + "<table class='table'>"
-                + "<tr><td>FHIR version</td><td>"
-                + fhirVersion + "</td></tr>" + "<tr><td>Used implementation guides</td><td>"
-                + String.join("<br />", configuration.ig) + "</td></tr>" + "<tr><td>Terminology server URL</td><td>"
-                + txServer + "</td></tr>" + "</table>"
-                + "<div class='mt-2 mb-2'>"
-                + "   <a href='/swagger-ui/index.html'>Swagger / OpenAPI</a>"
-                + " &middot; <a href='/metadata'>CapabilityStatement</a>"
-                + " &middot; <a href='/actuator/info'>Info</a>"
-                + " &middot; <a href='/actuator/health'>Health</a>"
-                + "</div></body></html>";
-        return result;
     }
 
     /// Shared implementation of `$validate` at all levels (see {@link FhirOperations#validate()}).

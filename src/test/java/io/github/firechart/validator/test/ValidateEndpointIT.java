@@ -378,7 +378,20 @@ class ValidateEndpointIT {
                 """.formatted(INVALID_PATIENT);
         var fromBody =
                 post("/$validate", parameters.getBytes(StandardCharsets.UTF_8)).getBody();
-        assertEquals(german, fromBody, "language in a Parameters body must work like the query parameter");
+        // The positions differ (the wrapped resource is written out again), the messages do not.
+        assertEquals(
+                issueTexts(german),
+                issueTexts(fromBody),
+                "language in a Parameters body must work like the query parameter");
+    }
+
+    private static List<String> issueTexts(String outcome) throws Exception {
+        var texts = new java.util.ArrayList<String>();
+        for (var issue : MAPPER.readTree(outcome).get("issue")) {
+            texts.add(issue.path("severity").asText() + " "
+                    + issue.path("details").path("text").asText());
+        }
+        return texts;
     }
 
     @Test
@@ -455,6 +468,63 @@ class ValidateEndpointIT {
         var response = post("/$validate?strip-narrative=maybe", loadPatient());
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertTrue(errorDiagnostics(response).contains("strip-narrative"));
+    }
+
+    /// The web page and everything it loads come from the service itself.
+    @Test
+    void webPage_isServedWithAllItsAssets() throws Exception {
+        var page = get("/");
+        assertEquals(HttpStatus.OK, page.getStatusCode());
+        var html = page.getBody();
+        assertTrue(html.contains("<title>FHIR Validator</title>"), html);
+
+        // Nothing is loaded from another host: no CDN, and a policy that forbids it.
+        assertFalse(
+                java.util.regex.Pattern.compile("<(script|link|img)\\b[^>]*\\b(src|href)=\"(https?:)?//")
+                        .matcher(html)
+                        .find(),
+                "the page must not load anything from another host");
+        assertTrue(html.contains("default-src 'self'"), "expected a Content-Security-Policy");
+
+        var assets = java.util.regex.Pattern.compile("\\b(?:src|href)=\"(assets/[^\"]+)\"")
+                .matcher(html);
+        int count = 0;
+        while (assets.find()) {
+            var asset = get("/" + assets.group(1));
+            assertEquals(HttpStatus.OK, asset.getStatusCode(), assets.group(1));
+            assertFalse(asset.getBody().isBlank(), assets.group(1));
+            count++;
+        }
+        assertTrue(count >= 6, "expected the styles, the scripts and the licenses, found " + count);
+    }
+
+    /// Issues say where they are in the JSON that was sent: the page uses it to show them in the
+    /// editor.
+    @Test
+    void validate_reportsLineAndColumnOfAnIssue() throws Exception {
+        var body = "{\n  \"resourceType\": \"Patient\",\n  \"birthDate\": \"1980-13-01\"\n}\n";
+
+        var outcome = MAPPER.readTree(
+                post("/$validate", body.getBytes(StandardCharsets.UTF_8)).getBody());
+
+        JsonNode date = null;
+        for (var issue : outcome.get("issue")) {
+            if (issue.path("expression").toString().contains("Patient.birthDate")) date = issue;
+        }
+        assertTrue(date != null, "expected an issue for Patient.birthDate: " + outcome);
+        int line = 0;
+        String messageId = null;
+        for (var extension : date.path("extension")) {
+            var url = extension.get("url").asText();
+            if (url.endsWith("/operationoutcome-issue-line")) {
+                line = extension.get("valueInteger").asInt();
+            }
+            if (url.endsWith("/operationoutcome-message-id")) {
+                messageId = extension.get("valueCode").asText();
+            }
+        }
+        assertEquals(3, line, "the issue is on the third line of the request: " + date);
+        assertTrue(messageId != null && !messageId.isBlank(), "expected the message id: " + date);
     }
 
     private static String operationDefinition(JsonNode node, String operationName) {

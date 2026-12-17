@@ -1,0 +1,20 @@
+{
+  "name": "validator-service-frontend",
+  "private": true,
+  "description": "Builds the third-party assets of the web page (src/main/resources/static/assets). Not part of the Maven build: the built files are committed.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@codemirror/lang-json": "^6.0.1",
+    "@codemirror/language": "^6.10.0",
+    "@codemirror/lint": "^6.8.0",
+    "@codemirror/state": "^6.4.0",
+    "@codemirror/view": "^6.26.0",
+    "@lezer/highlight": "^1.2.0",
+    "basecoat-css": "1.4.7",
+    "codemirror": "^6.0.1",
+    "esbuild": "^0.25.0"
+  }
+}

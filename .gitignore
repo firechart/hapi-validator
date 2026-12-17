@@ -38,3 +38,6 @@ build/
 
 ### Claude Code (local project rules) ###
 CLAUDE.md
+
+### Frontend build (frontend/, only its output is committed) ###
+node_modules/

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Everything is served by this service: no CDN, no external requests. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'none'"
+    />
+    <title>FHIR Validator</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="assets/basecoat.css" />
+    <link rel="stylesheet" href="assets/app.css" />
+    <script src="assets/theme.js"></script>
+    <script src="assets/basecoat.js" defer></script>
+    <script src="assets/editor.js" defer></script>
+    <script src="assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="app-title">
+        <h1>FHIR Validator</h1>
+        <span class="badge" data-variant="secondary" id="header-version" hidden></span>
+        <span class="badge" data-variant="outline" id="header-fhir" hidden></span>
+      </div>
+      <button type="button" class="btn" data-variant="ghost" data-size="sm" id="theme-toggle" aria-label="Switch between the light and the dark theme">
+        Dark theme
+      </button>
+    </header>
+
+    <main class="app-main">
+      <div class="tabs" id="tabs">
+        <nav role="tablist" aria-orientation="horizontal">
+          <button type="button" role="tab" id="tab-validate" aria-controls="panel-validate" aria-selected="true" tabindex="0">Validate</button>
+          <button type="button" role="tab" id="tab-about" aria-controls="panel-about" aria-selected="false" tabindex="-1">About</button>
+        </nav>
+
+        <div role="tabpanel" id="panel-validate" aria-labelledby="tab-validate" tabindex="-1">
+          <section class="stack">
+            <div class="toolbar">
+              <label class="label" id="editor-label">FHIR resource (JSON)</label>
+              <span class="muted" id="editor-size"></span>
+              <span class="spacer"></span>
+              <button type="button" class="btn" data-variant="outline" data-size="sm" id="example">Example</button>
+              <button type="button" class="btn" data-variant="outline" data-size="sm" id="open-file">Open file</button>
+              <button type="button" class="btn" data-variant="outline" data-size="sm" id="format">Format</button>
+              <button type="button" class="btn" data-variant="outline" data-size="sm" id="clear">Clear</button>
+              <input type="file" id="file" accept=".json,application/json,application/fhir+json" hidden />
+            </div>
+            <div class="editor" id="editor" aria-labelledby="editor-label"></div>
+          </section>
+
+          <form class="params" id="params" novalidate>
+            <div class="field field-wide">
+              <label class="label" for="profile">Profile</label>
+              <input class="input" type="url" id="profile" name="profile" autocomplete="off" spellcheck="false" placeholder="Canonical URL, e.g. http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient" />
+              <p>Validated against it in addition to the profiles in <code>meta.profile</code>.</p>
+            </div>
+            <div class="field">
+              <label class="label" for="level">Issues to report</label>
+              <select class="select" id="level" name="level">
+                <option value="">All issues</option>
+                <option value="warning">Warnings and errors</option>
+                <option value="error">Errors only</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="language">Language</label>
+              <input class="input" type="text" id="language" name="language" autocomplete="off" spellcheck="false" placeholder="Server default, or e.g. de, de-DE" />
+            </div>
+            <div class="field">
+              <label class="label" for="tx">Terminology validation</label>
+              <select class="select" id="tx" name="tx">
+                <option value="">Server default</option>
+                <option value="true">On</option>
+                <option value="false">Off</option>
+              </select>
+              <p id="tx-hint" hidden>No terminology server is configured.</p>
+            </div>
+            <div class="field">
+              <label class="label" for="strip-narrative">Narrative</label>
+              <select class="select" id="strip-narrative" name="strip-narrative">
+                <option value="">Server default</option>
+                <option value="true">Leave out</option>
+                <option value="false">Validate</option>
+              </select>
+            </div>
+            <div class="actions">
+              <button type="submit" class="btn" id="validate">Validate</button>
+              <span class="muted">Ctrl+Enter in the editor</span>
+            </div>
+          </form>
+
+          <section class="results" id="results" aria-live="polite">
+            <div class="empty-note" id="results-empty">The issues found by the validator are listed here.</div>
+            <div id="results-alert" hidden></div>
+            <div class="summary" id="results-summary" hidden>
+              <div class="summary-counts" id="results-counts"></div>
+              <span class="spacer"></span>
+              <span class="muted" id="results-meta"></span>
+            </div>
+            <div class="stale" id="results-stale" hidden>The resource was edited after this validation.</div>
+            <div class="filters" id="results-filters" hidden>
+              <label class="btn" data-variant="outline" data-size="sm"><input type="checkbox" id="show-error" checked /> Errors</label>
+              <label class="btn" data-variant="outline" data-size="sm"><input type="checkbox" id="show-warning" checked /> Warnings</label>
+              <label class="btn" data-variant="outline" data-size="sm"><input type="checkbox" id="show-information" checked /> Information</label>
+              <input class="input filter-text" type="search" id="filter-text" placeholder="Filter by text or location" aria-label="Filter the issues by text or location" />
+            </div>
+            <div class="table-container" id="results-table" hidden>
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Message</th>
+                    <th scope="col">Location</th>
+                    <th scope="col">Line</th>
+                    <th scope="col">Type</th>
+                  </tr>
+                </thead>
+                <tbody id="results-body"></tbody>
+              </table>
+            </div>
+            <details class="raw" id="results-raw" hidden>
+              <summary>Response as JSON</summary>
+              <pre id="results-raw-text"></pre>
+            </details>
+          </section>
+        </div>
+
+        <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" tabindex="-1" hidden>
+          <div id="about-alert" hidden></div>
+          <dl class="facts" id="about-facts"></dl>
+          <h2 class="section-title">Loaded FHIR packages</h2>
+          <ul class="packages" id="about-packages"></ul>
+          <h2 class="section-title">API</h2>
+          <ul class="links">
+            <li><a href="swagger-ui/index.html">Swagger UI</a> - the operations with their parameters</li>
+            <li><a href="metadata">CapabilityStatement</a> (<code>/metadata</code>)</li>
+            <li><a href="OperationDefinition/validate">OperationDefinition of $validate</a> and of <a href="OperationDefinition/validate-bundle">$validate-bundle</a></li>
+            <li><a href="actuator/health">Health</a> and <a href="actuator/info">info</a> as JSON</li>
+            <li><a href="assets/THIRD-PARTY-LICENSES.txt">Third-party software of this page</a></li>
+          </ul>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
