@@ -313,8 +313,22 @@ class ValidateEndpointIT {
             assertEquals(HttpStatus.OK, response.getStatusCode(), path);
             assertEquals("UP", MAPPER.readTree(response.getBody()).get("status").asText(), path);
         }
-        // Nothing but health is exposed.
+        // Nothing but health and info is exposed.
         assertEquals(HttpStatus.NOT_FOUND, get("/actuator/env").getStatusCode());
+    }
+
+    @Test
+    void info_describesTheInstance() throws Exception {
+        var response = get("/actuator/info");
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var validator = MAPPER.readTree(response.getBody()).get("validator");
+        assertEquals("4.0.1", validator.get("fhirVersion").asText());
+        assertEquals(1, validator.get("poolSize").asInt());
+        assertEquals(2, validator.get("implementationGuides").size());
+        assertTrue(validator.hasNonNull("appVersion") && validator.hasNonNull("hapiValidatorVersion"));
+
+        // The former address of this information is gone.
+        assertEquals(HttpStatus.NOT_FOUND, get("/info").getStatusCode());
     }
 
     @Test

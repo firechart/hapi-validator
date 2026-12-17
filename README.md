@@ -15,6 +15,7 @@ engine, built for throughput.
 - [Operations](#operations)
 - [Configuration](#configuration)
 - [Fetching FHIR packages (proxy and truststore)](#fetching-fhir-packages-proxy-and-truststore)
+- [Health and info](#health-and-info)
 - [Observability](#observability)
 - [Docker](#docker)
 - [Recommendations](#recommendations)
@@ -98,8 +99,8 @@ system level, always need the resource in the request body, and take extra param
 | `POST` | `/validateResource`              | Same as `/$validate`, for the Blaze [external validator](https://blaze-server.org/validation/external-validator.html) contract: set `EXTERN_VALIDATOR_URL` of Blaze to the base URL of this service. |
 | `GET`  | `/metadata`                      | `CapabilityStatement`: the operations, the resource types and the loaded implementation guides. |
 | `GET`  | `/OperationDefinition/{id}`      | Definition of an operation: `validate` or `validate-bundle`.                                 |
-| `GET`  | `/actuator/health`               | Health of the service; `/actuator/health/liveness` and `/actuator/health/readiness` are the probes for an orchestrator. |
-| `GET`  | `/info`                          | Configuration and build information (JSON).                                                  |
+| `GET`  | `/actuator/health`               | Health of the service; `/actuator/health/liveness` and `/actuator/health/readiness` are the probes for an orchestrator. See [Health and info](#health-and-info). |
+| `GET`  | `/actuator/info`                 | What this instance is: versions, packages, terminology server, pool size (JSON).             |
 | `GET`  | `/`                              | HTML home page.                                                                              |
 | `GET`  | `/swagger-ui/index.html`         | Swagger UI.                                                                                  |
 
@@ -208,6 +209,58 @@ The truststore needs the certificates for:
 
 The startup log shows the packages as they are fetched. If the service reports `fetch failed` and
 exits, put the missing packages into the package cache by hand.
+
+## Health and info
+
+The service has two management endpoints, both provided by Spring Boot Actuator under
+`/actuator`. No other Actuator endpoint is exposed.
+
+**Health** tells whether the service works:
+
+| Path                         | Use                                                        |
+|------------------------------|------------------------------------------------------------|
+| `/actuator/health`           | Overall status, for monitoring and load balancers.         |
+| `/actuator/health/readiness` | Readiness probe: the service can take requests.            |
+| `/actuator/health/liveness`  | Liveness probe: the process is not stuck beyond repair.    |
+
+Each answers `200` with `{"status":"UP"}`, or `503` with another status. The answers carry no
+details about the service. The health does not depend on the load: a service whose engines are
+all busy is still up and ready, and answers the requests it cannot take with `503` itself (see
+[Recommendations](#pool-size-and-overload)). For the use as Kubernetes probes see
+[Health probes](#health-probes).
+
+**Info** tells what the instance is. `GET /actuator/info`:
+
+```json
+{
+  "validator": {
+    "appVersion": "1.0.0",
+    "hapiValidatorVersion": "7.0.10",
+    "fhirVersion": "4.0.1",
+    "implementationGuides": ["hl7.fhir.uv.ips#2.0.1", "hl7.fhir.us.core#9.0.0"],
+    "terminologyServer": "https://terminology.example.org/fhir",
+    "poolSize": 8
+  },
+  "build": {
+    "group": "io.github.firechart",
+    "artifact": "validator-service",
+    "name": "validator-service",
+    "version": "1.0.0",
+    "time": "1980-02-01T00:00:00Z"
+  }
+}
+```
+
+`terminologyServer` is absent when none is configured. `build.time` is a fixed date: the build
+is reproducible and does not record when it ran.
+
+It shows the configuration, including the address of the terminology server; restrict the
+access to it at your gateway if that is not for everyone. The implementation guides that were
+actually loaded, with their canonical URLs, are in `GET /metadata`.
+
+> **Changed:** this information used to be served at `GET /info`. That path no longer exists;
+> the content is the same, now under the `validator` key of `/actuator/info`, with `poolSize`
+> added.
 
 ## Observability
 

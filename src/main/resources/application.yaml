@@ -3,14 +3,15 @@ server:
 
 spring:
   application:
-    name: validator-service                                          # Application name (logs, /info)
+    name: validator-service                                          # Application name
 
-# Health endpoints: /actuator/health, /actuator/health/liveness, /actuator/health/readiness.
+# Health: /actuator/health, /actuator/health/liveness, /actuator/health/readiness.
+# Information about the instance: /actuator/info.
 management:
   endpoints:
     web:
       exposure:
-        include: health                                              # Actuator endpoints served over HTTP
+        include: health,info                                         # Actuator endpoints served over HTTP
   endpoint:
     health:
       probes:

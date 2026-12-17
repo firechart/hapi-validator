@@ -101,6 +101,9 @@ public class FhirValidationController {
                 + txServer + "</td></tr>" + "</table>"
                 + "<div class='mt-2 mb-2'>"
                 + "   <a href='/swagger-ui/index.html'>Swagger / OpenAPI</a>"
+                + " &middot; <a href='/metadata'>CapabilityStatement</a>"
+                + " &middot; <a href='/actuator/info'>Info</a>"
+                + " &middot; <a href='/actuator/health'>Health</a>"
                 + "</div></body></html>";
         return result;
     }
@@ -604,14 +607,6 @@ public class FhirValidationController {
                     .contentType(FhirExceptionHandler.FHIR_JSON)
                     .body(result.resourceBytes);
         }
-    }
-
-    @Operation(summary = "Get application configuration and environment information")
-    @GetMapping(
-            value = "/info",
-            produces = {MediaType.APPLICATION_JSON_VALUE})
-    public ResponseEntity<ApplicationProperties.ApplicationInfo> getInfo() {
-        return ResponseEntity.ok(new ApplicationProperties.ApplicationInfo(configuration));
     }
 
     @Operation(
