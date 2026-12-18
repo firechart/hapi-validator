@@ -185,6 +185,62 @@ parameters below. Errors, such as a malformed body, are returned as an `Operatio
 
 A query parameter takes precedence over the same parameter in the body.
 
+### Why `$validate-bundle`
+
+`$validate-bundle` is for validating many resources at once. It is an operation of this service,
+not of the FHIR standard, and it is there for three reasons.
+
+- **One request per resource is wasteful.** Every request pays for its own round trip over the
+  network and for its own HTTP handling, and a client has to keep many requests going at once to
+  load the service. Packing the resources into one Bundle and sending that is much cheaper: in
+  our [measurement](#performance) the same resources went through 1.3-1.5 times faster in a
+  bundle, with the client on the same machine, where a round trip costs next to nothing. One
+  client with one bundle also uses several engines by itself, as the service spreads the
+  entries over the engines that are free.
+- **`$validate` answers a Bundle with one `OperationOutcome`.** A Bundle sent to `$validate` is
+  validated as one resource, as the standard operation does it, so the issues of all its entries
+  come back in a single list. To find out which resource an issue belongs to, the client has to
+  take apart the FHIRPath location of every issue (`Bundle.entry[17].resource...`).
+- **`$validate-bundle` answers with one `OperationOutcome` per resource.** The response is a
+  Bundle of type `batch-response` that always has as many entries as the request Bundle, in the
+  same order and with the same `fullUrl`. Entry *n* of the response is the result for entry *n*
+  of the request: its `response.outcome` is the `OperationOutcome` of that resource and its
+  `response.status` says whether the resource is valid (`200`) or not (`400`). A resource without
+  issues gets an `OperationOutcome` too ("All OK"), and so does an entry without a resource, so
+  the two Bundles can be walked side by side.
+
+```bash
+curl -X POST 'http://localhost:8080/$validate-bundle' \
+     -H 'Content-Type: application/fhir+json' --data-binary @bundle.json
+```
+
+```json
+{
+  "resourceType": "Bundle",
+  "type": "batch-response",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:0c3151bd-1cbf-4d64-b04d-cd9187a4c6e0",
+      "response": {
+        "status": "200",
+        "outcome": {
+          "resourceType": "OperationOutcome",
+          "issue": [
+            { "severity": "information", "code": "informational", "details": { "text": "All OK" } }
+          ]
+        }
+      }
+    }
+  ]
+}
+```
+
+The request Bundle needs a `type` and an `entry`; which type it is does not matter (`collection`
+will do), and the Bundle itself is not validated: every
+entry is validated on its own, exactly as `$validate` would validate it, with the parameters of
+the request applied to each. References between the entries are therefore not resolved. To
+validate a Bundle as a whole (a document or a message, for example), send it to `$validate`.
+
 ### Web page
 
 The service has a small web page at `/` for trying a resource by hand:

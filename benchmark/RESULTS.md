@@ -84,9 +84,9 @@ The FHIR packages were in a volume already, so the startup time has no download 
   1309-1316 with 8, 1840 against 1440 with 12. With one engine it is 460 against 217-342.
 - One client with a bundle gets as much out of the service as a client per engine with single
   resources, up to 4 engines (1220 against 684 resources/s); the service spreads the entries
-  over the free engines itself. It takes one more engine per 50 entries, so a bundle of 230
-  uses about 5 of them, and a larger pool does not make a lone bundle faster (1220 with 4
-  engines, 1140-1150 with 8, 1060 with 12).
+  over the free engines itself. It takes one engine per 50 entries, so a bundle of 230 uses 4
+  of them, and a larger pool does not make a lone bundle faster (1220 with 4 engines,
+  1140-1150 with 8, 1060 with 12).
 - One by one, throughput scales against one client on one engine (217 resources/s) 3.2x with 4
   engines, 5.4-5.5x with 8 and 6.5x with 12. Twice as many clients as engines add 30 % with 4
   engines, 10 % with 8 and nothing with 12, where the machine is full: it has 8 performance
