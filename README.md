@@ -283,6 +283,8 @@ java -Dhttp.proxyHost=<proxy_host> -Dhttp.proxyPort=3128 \
 ```
 
 Add `-Dhttps.proxyUser=...` and `-Dhttps.proxyPassword=...` if the proxy asks for credentials.
+In a container the same options go into the environment variable `JAVA_TOOL_OPTIONS`, not into
+`command`; see [JVM options](#jvm-options-heap-proxy-truststore).
 The truststore needs the certificates for:
 
 - https://packages.fhir.org/
@@ -466,10 +468,51 @@ docker run -p 8080:8080 -e JAVA_TOOL_OPTIONS=-Xmx4g validator-service
 ```
 
 - The image is based on `eclipse-temurin:25-jre-noble` and runs as an unprivileged user.
-- JVM options (heap, proxy, truststore) go into `JAVA_TOOL_OPTIONS`.
+- JVM options (heap, proxy, truststore) go into `JAVA_TOOL_OPTIONS`, not into `command`
+  (see [below](#jvm-options-heap-proxy-truststore)).
 - Settings are passed as environment variables or as a mounted `application.yaml`
   (see [below](#configuration-file)).
 - The service runs as the user `validator` (uid 10001).
+
+### JVM options (heap, proxy, truststore)
+
+Every option that the `java` command takes before `-jar` can be passed to the container in the
+environment variable `JAVA_TOOL_OPTIONS`: the heap (`-Xmx`), and all `-D` system properties, such
+as the proxy (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`, `-Dhttp.nonProxyHosts`, ...) and the
+truststore (`-Djavax.net.ssl.trustStore` with the path of the `.jks` file,
+`-Djavax.net.ssl.trustStoreType`, `-Djavax.net.ssl.trustStorePassword`). The JVM reads the
+variable itself at startup, and says so in the first line of the log (`Picked up
+JAVA_TOOL_OPTIONS: ...`).
+
+The `command` element of Docker Compose (and the arguments after the image name of `docker run`)
+does not work for this. The image starts `java ... -jar validator-service.jar` as its entrypoint,
+and Docker appends the command to it. What is written there comes after the JAR, so it is an
+argument of the application and not an option of the JVM: a `-D...` there is silently ignored,
+and a whole `java -D... -jar ...` line there does not replace the entrypoint.
+
+```yaml
+services:
+  validator:
+    image: validator-service
+    ports: ["8080:8080"]
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx4g
+        -Dhttp.proxyHost=proxy.example.org -Dhttp.proxyPort=3128
+        -Dhttps.proxyHost=proxy.example.org -Dhttps.proxyPort=3128
+        -Dhttp.nonProxyHosts=localhost|*.example.org
+        -Djavax.net.ssl.trustStore=/app/truststore.jks
+        -Djavax.net.ssl.trustStoreType=JKS
+        -Djavax.net.ssl.trustStorePassword=changeit
+    volumes:
+      - ./truststore.jks:/app/truststore.jks:ro
+```
+
+The options are separated by spaces (`>-` joins the lines into one), and the truststore is a file
+on the host that is mounted into the container at the path the option names. With `docker run`
+the same is `-e JAVA_TOOL_OPTIONS="-Xmx4g -Dhttps.proxyHost=..."` and
+`-v ./truststore.jks:/app/truststore.jks:ro`. Because the JVM prints the variable at startup, a
+password in it ends up in the log.
 
 ### Configuration file
 
