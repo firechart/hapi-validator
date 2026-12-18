@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,7 +20,9 @@ import java.util.concurrent.atomic.AtomicLong;
 ///
 /// `concurrency` workers each send one request after another (no think time), cycling through
 /// the JSON files of the directory (or the single file). Requests during the warm-up are sent
-/// but not measured. Prints one line of JSON with the throughput and latency percentiles.
+/// but not measured. Prints one line of JSON with the throughput and latency percentiles. Only
+/// answers with status 200 count as requests; the others are errors, listed by status
+/// (`error_statuses`, where `exception` is a request that got no answer at all).
 public class LoadTest {
 
     public static void main(String[] args) throws Exception {
@@ -42,6 +46,7 @@ public class LoadTest {
         var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
         var next = new AtomicInteger();
         var errors = new AtomicLong();
+        var errorStatuses = new ConcurrentHashMap<String, AtomicLong>();
         var latencies = new ConcurrentLinkedQueue<Long>();
 
         long start = System.nanoTime();
@@ -58,17 +63,24 @@ public class LoadTest {
                                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                                 .build();
                         long t0 = System.nanoTime();
-                        boolean ok;
+                        String status;
                         try {
-                            ok = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == 200;
+                            status = String.valueOf(client.send(request, HttpResponse.BodyHandlers.discarding())
+                                    .statusCode());
                         } catch (Exception e) {
-                            ok = false;
+                            status = "exception";
                         }
                         long t1 = System.nanoTime();
                         // Count a request if it finished inside the measurement window.
                         if (t1 >= measureFrom && t1 <= end) {
-                            if (ok) latencies.add(t1 - t0);
-                            else errors.incrementAndGet();
+                            if (status.equals("200")) {
+                                latencies.add(t1 - t0);
+                            } else {
+                                errors.incrementAndGet();
+                                errorStatuses
+                                        .computeIfAbsent(status, k -> new AtomicLong())
+                                        .incrementAndGet();
+                            }
                         }
                     }
                 });
@@ -78,13 +90,22 @@ public class LoadTest {
         long[] sorted = latencies.stream().mapToLong(Long::longValue).toArray();
         Arrays.sort(sorted);
         double seconds = durationNanos / 1e9;
+        var statuses = new StringBuilder();
+        for (var e : new TreeMap<>(errorStatuses).entrySet()) {
+            statuses.append(statuses.isEmpty() ? "" : ", ")
+                    .append('"')
+                    .append(e.getKey())
+                    .append("\": ")
+                    .append(e.getValue().get());
+        }
         System.out.printf(
                 java.util.Locale.ROOT,
-                "{\"concurrency\": %d, \"requests\": %d, \"errors\": %d, \"rps\": %.1f, "
+                "{\"concurrency\": %d, \"requests\": %d, \"errors\": %d, \"error_statuses\": {%s}, \"rps\": %.1f, "
                         + "\"p50_ms\": %.1f, \"p95_ms\": %.1f, \"p99_ms\": %.1f}%n",
                 concurrency,
                 sorted.length,
                 errors.get(),
+                statuses,
                 sorted.length / seconds,
                 percentile(sorted, 0.50),
                 percentile(sorted, 0.95),

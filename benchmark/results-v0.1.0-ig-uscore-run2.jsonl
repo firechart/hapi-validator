@@ -1,7 +1,0 @@
-{"pool": 8, "test": "startup", "result": {"startup_s": 33, "heap_used_mb": 882}}
-{"pool": 8, "test": "resources", "result": {"concurrency": 1, "requests": 4626, "errors": 0, "rps": 231.3, "p50_ms": 3.2, "p95_ms": 9.9, "p99_ms": 26.6}}
-{"pool": 8, "test": "resources", "result": {"concurrency": 8, "requests": 37366, "errors": 0, "rps": 1868.3, "p50_ms": 2.9, "p95_ms": 10.3, "p99_ms": 30.4}}
-{"pool": 8, "test": "resources", "result": {"concurrency": 16, "requests": 40352, "errors": 0, "rps": 2017.6, "p50_ms": 6.2, "p95_ms": 15.4, "p99_ms": 38.5}}
-{"pool": 8, "test": "bundle-745", "result": {"concurrency": 1, "requests": 127, "errors": 0, "rps": 6.4, "p50_ms": 157.4, "p95_ms": 183.1, "p99_ms": 195.6}}
-{"pool": 8, "test": "bundle-745", "result": {"concurrency": 8, "requests": 138, "errors": 0, "rps": 6.9, "p50_ms": 1141.8, "p95_ms": 1308.8, "p99_ms": 1343.2}}
-{"pool": 8, "test": "after-load", "result": {"heap_used_mb": 892}}

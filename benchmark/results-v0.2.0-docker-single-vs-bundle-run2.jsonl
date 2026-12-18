@@ -1,0 +1,7 @@
+{"pool": 8, "test": "startup", "result": {"startup_s": 18, "container_memory_mb": 2916}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 1, "requests": 4505, "errors": 0, "error_statuses": {}, "rps": 225.3, "p50_ms": 3.5, "p95_ms": 9.1, "p99_ms": 19.3}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 8, "requests": 23538, "errors": 0, "error_statuses": {}, "rps": 1176.9, "p50_ms": 5.2, "p95_ms": 15.0, "p99_ms": 35.1}}
+{"pool": 8, "test": "resources", "result": {"concurrency": 16, "requests": 26183, "errors": 0, "error_statuses": {}, "rps": 1309.2, "p50_ms": 10.0, "p95_ms": 24.2, "p99_ms": 51.9}}
+{"pool": 8, "test": "bundle-230", "result": {"concurrency": 1, "requests": 100, "errors": 0, "error_statuses": {}, "rps": 5.0, "p50_ms": 200.1, "p95_ms": 226.5, "p99_ms": 236.1}}
+{"pool": 8, "test": "bundle-230", "result": {"concurrency": 8, "requests": 154, "errors": 0, "error_statuses": {}, "rps": 7.7, "p50_ms": 1024.9, "p95_ms": 1146.7, "p99_ms": 1203.0}}
+{"pool": 8, "test": "after-load", "result": {"container_memory_mb": 3862}}

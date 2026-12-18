@@ -1,9 +1,0 @@
-{"pool": 8, "test": "resources-small", "result": {"concurrency": 1, "requests": 2862, "errors": 0, "rps": 143.1, "p50_ms": 4.8, "p95_ms": 17.2, "p99_ms": 21.4}}
-{"pool": 8, "test": "resources-small", "result": {"concurrency": 8, "requests": 26190, "errors": 0, "rps": 1309.5, "p50_ms": 5.7, "p95_ms": 9.1, "p99_ms": 12.7}}
-{"pool": 8, "test": "resources-small", "result": {"concurrency": 16, "requests": 41796, "errors": 0, "rps": 2089.8, "p50_ms": 7.3, "p95_ms": 11.1, "p99_ms": 15.3}}
-{"pool": 8, "test": "resources-small", "result": {"concurrency": 32, "requests": 52327, "errors": 0, "rps": 2616.4, "p50_ms": 11.4, "p95_ms": 20.2, "p99_ms": 26.9}}
-{"pool": 8, "test": "resources-small", "result": {"concurrency": 64, "requests": 52637, "errors": 0, "rps": 2631.9, "p50_ms": 16.3, "p95_ms": 66.0, "p99_ms": 101.7}}
-{"pool": 8, "test": "resources", "result": {"concurrency": 8, "requests": 10548, "errors": 0, "rps": 527.4, "p50_ms": 9.9, "p95_ms": 31.0, "p99_ms": 121.0}}
-{"pool": 8, "test": "resources", "result": {"concurrency": 32, "requests": 13831, "errors": 0, "rps": 691.6, "p50_ms": 38.8, "p95_ms": 67.6, "p99_ms": 229.8}}
-{"pool": 8, "test": "bundle-745", "result": {"concurrency": 1, "requests": 65, "errors": 0, "rps": 3.3, "p50_ms": 302.9, "p95_ms": 321.7, "p99_ms": 359.6}}
-{"pool": 8, "test": "bundle-745", "result": {"concurrency": 8, "requests": 135, "errors": 0, "rps": 6.8, "p50_ms": 1114.6, "p95_ms": 1620.0, "p99_ms": 1901.1}}

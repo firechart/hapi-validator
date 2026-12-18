@@ -10,6 +10,7 @@ engine, built for throughput.
 ## Contents
 
 - [How it works](#how-it-works)
+- [Performance](#performance)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Operations](#operations)
@@ -53,6 +54,36 @@ so a large bundle is spread over the engines that are free at that moment (one m
 50 entries, at most `validator.bundleParallelism`). The additional engines are given back as
 soon as another request waits, so under load every bundle uses one engine.
 
+## Performance
+
+Resources validated per second, by pool size, when the same resources are sent one by one
+(`POST /$validate`, with as many clients as engines and with twice as many) and all in one
+bundle (`POST /$validate-bundle`, with one client and with as many clients as engines). N is the
+pool size:
+
+| Pool size | One by one, N clients | One by one, 2N clients | In a bundle, 1 client | In a bundle, N clients |
+|----------:|----------------------:|-----------------------:|----------------------:|-----------------------:|
+| 1         | 217                   | 342                    | 460                   | -                      |
+| 4         | 684                   | 899                    | 1220                  | 1360                   |
+| 8         | 1177 / 1194           | 1309 / 1316            | 1140 / 1150           | 1900 / 1770            |
+| 12        | 1408                  | 1440                   | 1060                  | 1840                   |
+
+One resource sent alone takes 3.3-3.7 ms (p50), a bundle of 230 resources sent alone 0.2 s on 4
+or more engines. Where a cell has two values, that configuration was run twice.
+
+- Service: version 0.2.0 as the released Docker image, `-Xmx4g`, the default packages (IPS 2.0.1
+  and US Core 9.0.0), no terminology server.
+- Resources: the 230 example resources of US Core, 14.7 KB on average; clients send without
+  think time.
+- Machine: a workstation with an Intel Core i7-12700 (8 performance and 4 efficiency cores, 20
+  threads), 32 GB RAM, Windows 11, power scheme "High performance". Docker Desktop (WSL 2) with
+  20 CPUs and 16 GB.
+  The load generator ran on the same machine. Measured on 2026-12-18.
+
+The power settings of the machine matter: with the default power scheme of this workstation
+("HP Optimized") the same image was about 3 times slower. [benchmark/RESULTS.md](benchmark/RESULTS.md)
+has the latencies, startup time, memory and the observations.
+
 ## Requirements
 
 - JDK 25 to build and run.
@@ -60,8 +91,7 @@ soon as another request waits, so under load every bundle uses one engine.
   [below](#fetching-fhir-packages-proxy-and-truststore)), unless the packages are already in the
   local package cache (`~/.fhir/packages`).
 - Memory: with the default packages (IPS and US Core) about 1 GB of heap for a pool of up to 12
-  engines, plus the requests in flight; `-Xmx4g` is a comfortable start. See
-  [benchmark/RESULTS.md](benchmark/RESULTS.md) for measurements.
+  engines, plus the requests in flight; `-Xmx4g` is a comfortable start.
 
 ## Quick start
 
@@ -642,9 +672,8 @@ Release tags (`vX.Y.Z` on `main`) publish the image as `ghcr.io/firechart/hapi-v
 
 Always start the service with `-XX:-DontCompileHugeMethods`. By default the JVM does not
 JIT-compile methods larger than 8000 bytes of bytecode, and one of the validator's hottest
-methods is above that limit, so without the option it runs in the interpreter. In our benchmark
-the option raised throughput from 377 to 1227 requests/s with 8 engines (see
-[benchmark/RESULTS.md](benchmark/RESULTS.md)).
+methods is above that limit, so without the option it runs in the interpreter. In a benchmark
+of an early build the option raised throughput from 377 to 1227 requests/s with 8 engines.
 
 The Docker image already sets it. When you run the JAR yourself, pass it on the command line.
 
@@ -662,7 +691,8 @@ the request waits, so with large requests keep the queue small or the heap large
 
 By default (`validator.cloneEngines=true`) only the first engine loads the packages; the others
 are copies that share its loaded definitions. Compared with engines that each load the packages
-themselves, a pool of 8 engines started in 27 s instead of 165 s in our benchmark, used 0.9 GB
+themselves, a pool of 8 engines started in 27 s instead of 165 s in a benchmark of an early
+build, used 0.9 GB
 of heap instead of 5.4 GB, and handled 1719 requests/s instead of 1227. The validation results
 were the same in our check. That check did not cover terminology servers or runs longer than a
 few minutes; if you see differences between requests there, set the option to `false` and
@@ -676,8 +706,9 @@ implementation guides often depend on different versions of the same packages (f
 same dependency into memory side by side. In practice this lowers validation throughput
 considerably, in addition to the extra memory and startup time.
 
-An instance pays for everything it has loaded, whatever a resource is validated against. Our
-benchmark, 8 engines and 8 clients (details in [benchmark/RESULTS.md](benchmark/RESULTS.md)):
+An instance pays for everything it has loaded, whatever a resource is validated against. A
+benchmark of version 0.1.0, 8 engines and 8 clients, on another machine than the one of
+[Performance](#performance):
 
 | Load                                   | IPS only | US Core only | IPS and US Core |
 |----------------------------------------|---------:|-------------:|----------------:|
@@ -736,7 +767,10 @@ without rebuilding the JAR.
 
 [benchmark/run.sh](benchmark/run.sh) starts the service with several pool sizes and measures
 startup time, memory, throughput and latency; [benchmark/RESULTS.md](benchmark/RESULTS.md)
-holds the results.
+holds the results. [benchmark/run-docker.sh](benchmark/run-docker.sh) does the same with the
+Docker image, without a build; with `BENCH_BUNDLE=same` it sends the same resources one by one
+and in one bundle, as in [Performance](#performance). [benchmark/run-remote.sh](benchmark/run-remote.sh) measures
+throughput and latency of a service that is already running, such as a deployed one.
 
 ## License
 
