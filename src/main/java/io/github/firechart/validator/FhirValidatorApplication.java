@@ -17,7 +17,6 @@ import org.hl7.fhir.utilities.VersionUtilities;
 import org.hl7.fhir.utilities.logging.ILoggingService;
 import org.hl7.fhir.validation.ValidationEngine;
 import org.hl7.fhir.validation.instance.utils.FHIRPathExpressionFixer;
-import org.hl7.fhir.validation.service.ValidationService;
 import org.hl7.fhir.validation.service.model.InstanceValidatorParameters;
 import org.hl7.fhir.validation.service.model.ValidationEngineParameters;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -222,7 +221,9 @@ public class FhirValidatorApplication {
 
         // ValidationService's no-arg constructor was removed in HAPI 6.9+; we don't use IG
         // rendering or a session cache, so a plain default RendererFactory is enough.
-        var validationService = new ValidationService(new RendererFactory());
+        // The lenient service logs and leaves out a package that cannot be loaded, instead of
+        // failing the startup.
+        var validationService = new LenientValidationService(new RendererFactory());
         var engineDefinitions =
                 VersionUtilities.packageForVersion(fhirVersion) + "#" + VersionUtilities.getCurrentVersion(fhirVersion);
 

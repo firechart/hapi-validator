@@ -290,8 +290,12 @@ The truststore needs the certificates for:
 - https://simplifier.net
 - your terminology server, if any
 
-The startup log shows the packages as they are fetched. If the service reports `fetch failed` and
-exits, put the missing packages into the package cache by hand.
+The startup log shows the packages as they are fetched. A package that cannot be loaded (it is
+not in the registries, the download fails, or the validator refuses it as invalid) does not stop
+the service: it is logged as an error (`Could not load the FHIR package ...`, and once more in a
+summary after the last package) and left out, and so is only that package if it is a dependency of
+another one. Resources that need its definitions are then reported as using an unknown profile or
+code system. To get such a package in, put it into the package cache by hand and restart.
 
 ## Health and info
 
