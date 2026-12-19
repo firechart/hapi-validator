@@ -1,0 +1,54 @@
+# Dependabot version updates: https://docs.github.com/en/code-security/dependabot
+#
+# Minor and patch updates of an ecosystem come as one pull request a week.
+# Major updates come as separate pull requests, one per dependency.
+version: 2
+
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      maven-minor-patch:
+        update-types:
+          - minor
+          - patch
+        # The validator comes as its own pull request: a new version can change
+        # validation results while the build stays green, so it is reviewed apart.
+        exclude-patterns:
+          - "ca.uhn.hapi.fhir:*"
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # The Java major version is changed by hand, together with java.version in pom.xml.
+      - dependency-name: eclipse-temurin
+        update-types:
+          - version-update:semver-major
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      # Actions are pinned by major tag (v7), so every update is a major one.
+      github-actions:
+        patterns:
+          - "*"
