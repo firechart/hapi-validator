@@ -46,28 +46,25 @@ validation engines**:
   `Retry-After` header and an `OperationOutcome`, before it reads the request body.
 
 ```mermaid
-flowchart LR
+flowchart TB
     client(["Client"])
+    registry["FHIR package registries"]
+    packages[("FHIR package cache<br/>~/.fhir/packages")]
+    queue["Wait for a free engine"]
 
-    subgraph service["FHIR Validator Service"]
-        queue["Wait for a<br/>free engine"]
-        subgraph pool["Engine pool<br/>validator.poolSize =<br/>CPU cores by default"]
-            e1["Engine 1"]
-            e2["Engine 2"]
-            en["Engine N"]
-        end
-        defs[("Loaded packages,<br/>in memory,<br/>shared by all engines")]
+    subgraph pool["Engine pool: validator.poolSize = CPU cores by default"]
+        direction LR
+        e1["Engine 1"] ~~~ e2["Engine 2"] ~~~ e3["..."] ~~~ en["Engine N"]
     end
 
-    registry["FHIR package<br/>registries"]
-    packages[("FHIR package cache<br/>~/.fhir/packages")]
-    txcache[("Terminology<br/>cache")]
+    defs[("Loaded packages, in memory,<br/>shared by all engines")]
+    txcache[("Terminology cache")]
     tx["Terminology server<br/>(optional)"]
 
     client <-- "$validate<br/>$validate-bundle" --> queue
-    queue --> e1 & e2 & en
-    e1 & e2 & en --- defs
-    e1 & e2 & en -.-> txcache
+    queue -- "takes a free engine" --> pool
+    pool -- "validates against" --- defs
+    pool -. "checks codes" .-> txcache
     txcache -. "$validate-code" .-> tx
     registry -. "at startup" .-> packages
     packages -. "at startup" .-> defs
