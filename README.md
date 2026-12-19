@@ -45,6 +45,41 @@ validation engines**:
   `validator.acquireTimeout`; beyond that the service answers `503 Service Unavailable` with a
   `Retry-After` header and an `OperationOutcome`, before it reads the request body.
 
+```mermaid
+flowchart LR
+    client(["Client"])
+
+    subgraph service["FHIR Validator Service"]
+        queue["Wait for a<br/>free engine"]
+        subgraph pool["Engine pool<br/>validator.poolSize =<br/>CPU cores by default"]
+            e1["Engine 1"]
+            e2["Engine 2"]
+            en["Engine N"]
+        end
+        defs[("Loaded packages,<br/>in memory,<br/>shared by all engines")]
+    end
+
+    registry["FHIR package<br/>registries"]
+    packages[("FHIR package cache<br/>~/.fhir/packages")]
+    txcache[("Terminology<br/>cache")]
+    tx["Terminology server<br/>(optional)"]
+
+    client <-- "$validate<br/>$validate-bundle" --> queue
+    queue --> e1 & e2 & en
+    e1 & e2 & en --- defs
+    e1 & e2 & en -.-> txcache
+    txcache -. "$validate-code" .-> tx
+    registry -. "at startup" .-> packages
+    packages -. "at startup" .-> defs
+```
+
+Solid lines are the path of every request: it waits for a free engine, is validated by one
+engine against the packages in memory, and the answer goes back to the client. Dotted lines are
+what happens only sometimes. At startup the packages missing from the package cache are
+downloaded from the registries and loaded into memory. With a terminology server configured, an
+engine checks codes against the terminology cache and asks the server only for what the cache
+does not have.
+
 By default only the first engine loads the packages. The others are copies of it that share the
 loaded definitions, so a larger pool costs little memory and startup time
 (`validator.cloneEngines`).
