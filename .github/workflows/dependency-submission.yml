@@ -1,0 +1,34 @@
+# Sends the full Maven dependency tree, transitive dependencies included, to the
+# GitHub dependency graph, so that Dependabot alerts cover more than pom.xml lists.
+#
+# This replaces the "Automatic dependency submission" repository setting, which
+# clones without tags and so fails on the git-based project version.
+name: Dependency submission
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pom.xml
+      - .mvn/**
+      - .github/workflows/dependency-submission.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write # required by the dependency submission API
+
+jobs:
+  submit-maven:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history and tags, for the git-based project version
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: advanced-security/maven-dependency-submission-action@v6
