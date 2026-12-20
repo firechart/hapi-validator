@@ -229,6 +229,26 @@ public class FhirValidator {
         return validator;
     }
 
+    /// Resolves the profiles of the request in the context of the given engine.
+    ///
+    /// {@link ValidationEngine#asSdList} reports an unknown profile with a {@link Error}, which no
+    /// {@code catch (Exception)} sees and which would end the request with 500.
+    ///
+    /// @throws IllegalArgumentException if a profile is in none of the loaded implementation guides
+    private static List<StructureDefinition> resolveProfiles(
+            ValidationEngine engine, FhirValidationRequestOptions options) {
+        var profiles = new ArrayList<StructureDefinition>();
+        for (var url : options.profileList) {
+            var profile = engine.getContext().fetchResource(StructureDefinition.class, url);
+            if (profile == null) {
+                throw new IllegalArgumentException("Unknown profile '" + url
+                        + "': it is not available in any of the loaded implementation guides.");
+            }
+            profiles.add(profile);
+        }
+        return profiles;
+    }
+
     /// Performs "lax" validation of individual entities
     /// within the Bundle. Bundle entries can be invalid (entry.resource can be undefined or
     /// can contain ill-formed elements).
@@ -294,8 +314,8 @@ public class FhirValidator {
                 for (int i = 0; i < responseEntries.length; i++) {
                     if (responseEntries[i] == null) {
                         var validator = configure(engine, options);
-                        responseEntries[i] = validateEntry(
-                                validator, entries.get(i), i, engine.asSdList(options.profileList), options);
+                        responseEntries[i] =
+                                validateEntry(validator, entries.get(i), i, resolveProfiles(engine, options), options);
                     }
                 }
 
@@ -349,7 +369,7 @@ public class FhirValidator {
         try (var scope = traceContext.with(workerSpan).makeCurrent()) {
             var validator = configure(engine, options);
             // Same for every entry in this request; resolve once per engine instead of per entry.
-            var profiles = engine.asSdList(options.profileList);
+            var profiles = resolveProfiles(engine, options);
             while (!(helper && enginePool.hasWaiters())) {
                 int index = nextEntry.getAndIncrement();
                 if (index >= entries.size()) break;
@@ -469,6 +489,9 @@ public class FhirValidator {
         var engine = acquire(ValidationTelemetry.OPERATION_VALIDATE);
         try {
             var validator = configure(engine, options);
+            // Before the validation starts: an unknown profile is an error of the request (400), not
+            // a failure of the validation.
+            var profiles = resolveProfiles(engine, options);
 
             var validationResult = new FhirValidationResult();
             var parserR4 = new JsonParser();
@@ -482,12 +505,7 @@ public class FhirValidator {
             var outcome = "valid";
             var messages = new ArrayList<ValidationMessage>();
             try (var scope = span.makeCurrent()) {
-                validator.validate(
-                        null,
-                        messages,
-                        new ByteArrayInputStream(resourceBytes),
-                        FhirFormat.JSON,
-                        engine.asSdList(options.profileList));
+                validator.validate(null, messages, new ByteArrayInputStream(resourceBytes), FhirFormat.JSON, profiles);
                 if (resource.narrativeStripped()) {
                     dropMissingNarrative(messages);
                 }

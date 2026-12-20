@@ -154,6 +154,15 @@ class ValidateEndpointIT {
     }
 
     @Test
+    void unknownProfile_returns400WithClearMessage() throws Exception {
+        var profile = "http://example.org/fhir/StructureDefinition/no-such-profile|1.0.0";
+        var response = post("/$validate?profile=" + profile, loadPatient());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        var diagnostics = errorDiagnostics(response);
+        assertTrue(diagnostics.contains(profile), diagnostics);
+    }
+
+    @Test
     void nonStandardValidate_stillWorksUnchanged() throws Exception {
         var response = post("/$validate", loadPatient());
         assertEquals(HttpStatus.OK, response.getStatusCode());
