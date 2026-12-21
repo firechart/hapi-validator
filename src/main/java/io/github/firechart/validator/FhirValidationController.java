@@ -172,10 +172,9 @@ public class FhirValidationController {
             String queryLanguage,
             String bodyLanguage) {
         var options = new FhirValidationRequestOptions();
-        if (configuration.txServer == null || configuration.txServer.isEmpty()) {
-            // No terminology server configured: terminology validation is always off.
-            options.disableTerminology = true;
-        } else if (queryTx != null && !queryTx.isBlank()) {
+        // Terminology validation is on by default, with or without a terminology server: without
+        // one the codes are checked against the code systems and value sets of the loaded packages.
+        if (queryTx != null && !queryTx.isBlank()) {
             // tx=false or tx=0 (case-insensitive) disables terminology validation.
             options.disableTerminology = "false".equalsIgnoreCase(queryTx) || "0".equals(queryTx);
         } else {

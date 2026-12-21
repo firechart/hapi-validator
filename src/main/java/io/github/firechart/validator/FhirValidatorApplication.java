@@ -36,8 +36,8 @@ public class FhirValidatorApplication {
         this.enginePool = initializeEnginePool();
     }
 
-    /// Whether the application runs under JUnit; terminology validation is then off, so that the
-    /// tests do not depend on a terminology server.
+    /// Whether the application runs under JUnit; no terminology server is then used, so that the
+    /// tests do not depend on one.
     ///
     /// The answer is worked out once, on the first call, from the call stack of the calling thread,
     /// and is the same for every later call from any thread. The first call comes from the startup

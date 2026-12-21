@@ -151,9 +151,10 @@ public final class FhirOperations {
                 .setMin(0)
                 .setMax("1")
                 .setType("boolean")
-                .setDocumentation("Set to false to skip terminology (code) validation for this request. Default: "
-                        + "true if the service has a terminology server configured; without one, terminology "
-                        + "validation is always off. In the query string, 'false' and '0' are accepted.");
+                .setDocumentation(
+                        "Set to false to skip terminology (code) validation for this request. Default: "
+                                + "true. Without a terminology server the codes are checked against the code systems "
+                                + "and value sets of the loaded packages only. In the query string, 'false' and '0' are accepted.");
         od.addParameter()
                 .setName("level")
                 .setUse(OperationParameterUse.IN)

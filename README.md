@@ -209,7 +209,7 @@ parameters below. Errors, such as a malformed body, are returned as an `Operatio
 |------------|-------------------|------------------------------------------------------------------------------------------|
 | `resource` | body              | The resource to validate (the Bundle for `$validate-bundle`). Required.                  |
 | `profile`  | query or body     | Canonical URL of a profile to validate against, in addition to `meta.profile`.           |
-| `tx`       | query or body     | `false` turns terminology validation off for this request. It is always off when no terminology server is configured. |
+| `tx`       | query or body     | `false` turns terminology validation off for this request. Default: on. Without a terminology server the codes are checked against the code systems and value sets of the loaded packages only. |
 | `level`    | query or body     | The lowest issue level to report: `info`, `warning` or `error`. Default: all issues.     |
 | `language` | query or body     | Language tag, e.g. `de` or `de-DE`: the language of the validation messages and of the display names checked in terminology validation. Default: `validator.language`. |
 | `strip-narrative` | query or body | `true` leaves the narrative of the resource out of the validation, `false` validates it. Default: `validator.strip-narrative`. See [Narrative](#narrative). |
@@ -335,7 +335,7 @@ differs from the defaults below and lists the other settings as comments, each w
 | `validator.bundleParallelism` | the pool size | The most engines one `$validate-bundle` request may use. `1` validates the entries one after another. |
 | `validator.queueSize` | 8 per engine | How many requests may wait for a free engine; further ones get 503. |
 | `validator.acquireTimeout` | `30s` | How long a request may wait for a free engine before it gets 503. |
-| `validator.tx-server` | none | URL of a terminology server. Without one, terminology validation is off. |
+| `validator.tx-server` | none | URL of a terminology server. Without one, codes are checked against the code systems and value sets of the loaded packages only: a code of a system no package has (LOINC, SNOMED CT) is not checked, and a profile that tells its resources apart by such a code (the slices of an IPS bundle) cannot be matched. |
 | `validator.tx-log` | none (no log) | File for the log of terminology server calls. |
 | `validator.tx-cache` | `default-tx-cache` in the temporary directory, chosen by the HL7 validator | Folder for the terminology cache. Used only with a terminology server. |
 | `validator.language` | `en` | Default language of the validation messages and of the display names checked in terminology validation, e.g. `de`. A request can override it with the `language` parameter. |

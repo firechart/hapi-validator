@@ -23,7 +23,7 @@ validator:
     - 'hl7.fhir.uv.ips#2.0.1'                                        # International Patient Summary
     - 'hl7.fhir.us.core#9.0.0'                                       # US Core
 
-  # tx-server: 'https://terminology.example.org/fhir'                # Terminology server. Default: none, no terminology checks
+  # tx-server: 'https://terminology.example.org/fhir'                # Terminology server. Default: none, codes are checked by the loaded packages only
   # tx-log: /logs/tx.log                                             # Log of the terminology server calls. Default: none
   # tx-cache: /data/tx-cache                                         # Terminology cache folder. Default: default-tx-cache in the temp dir
   # language: de                                                     # Language of messages and display names. Default: en
