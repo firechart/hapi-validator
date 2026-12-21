@@ -366,7 +366,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-basecoat-css 1.4.7 (MIT)
+basecoat-css 1.4.8 (MIT)
 ==============================================================================
 
 MIT License
