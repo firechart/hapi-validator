@@ -342,6 +342,8 @@ differs from the defaults below and lists the other settings as comments, each w
 | `validator.sct` | the international edition | SNOMED CT edition for terminology validation: an edition code (`731000124108`) or an alias of the HL7 validator (`intl`, `us`, ...). Same as `-sct` of the HL7 validator. |
 | `validator.unknown-codesystems-cause-errors` | `false` | Whether a code from a code system that neither the validator nor the terminology server knows is reported as an error (`true`) or as a warning (`false`). Same as `-unknown-codesystems-cause-errors` of the HL7 validator. |
 | `validator.strip-narrative` | `true` | `true`: the narrative of a resource is left out of the validation. `false`: it is validated. A request can override it with the `strip-narrative` parameter. See [Narrative](#narrative). |
+| `validator.trust-all-certificates` | `false` | `true` accepts any certificate of an HTTPS server (package registries, terminology server). Insecure; for testing against self-signed certificates only. Prefer a truststore, see [Fetching FHIR packages](#fetching-fhir-packages-proxy-and-truststore). |
+| `validator.disable-hostname-verifier` | `false` | `true` does not check the host name of an HTTPS server against its certificate. Insecure; for testing only. |
 | `otel.*` | metrics and logs exported, traces off | OpenTelemetry export. `otel.sdk.disabled=true` turns it off. See [Observability](#observability). |
 
 Property names are matched loosely (Spring Boot relaxed binding): `validator.tx-server` and

@@ -33,6 +33,10 @@ public class FhirValidatorApplication {
 
     public FhirValidatorApplication(@Autowired FhirValidatorConfiguration configuration) throws Exception {
         this.configuration = configuration;
+        // Before the engines are created: they download the FHIR packages over HTTPS.
+        configureInsecureTls(
+                Boolean.TRUE.equals(configuration.trustAllCertificates),
+                Boolean.TRUE.equals(configuration.disableHostnameVerifier));
         this.enginePool = initializeEnginePool();
     }
 
@@ -67,57 +71,49 @@ public class FhirValidatorApplication {
         }
     }
 
-    /**
-     * Whether to disable TLS certificate verification. Off by default; enable only for
-     * testing against servers with self-signed certificates, via
-     * {@code -Dvalidator.trust-all-ssl=true} or {@code VALIDATOR_TRUST_ALL_SSL=true}.
-     */
-    private static boolean isTrustAllSslEnabled() {
-        var value = System.getProperty("validator.trust-all-ssl");
-        if (value == null) {
-            value = System.getenv("VALIDATOR_TRUST_ALL_SSL");
+    /// Turns off the TLS checks for the HTTPS connections of the JVM (the package registries, the
+    /// terminology server), each only when its setting asks for it; both are off by default. Meant
+    /// only for testing against servers with self-signed certificates: either one allows a
+    /// machine-in-the-middle attack. Prefer a truststore with the certificates of those servers.
+    ///
+    /// @param trustAllCertificates    `validator.trust-all-certificates`: accept any server certificate
+    /// @param disableHostnameVerifier `validator.disable-hostname-verifier`: accept a certificate
+    ///                                issued for another host name
+    static void configureInsecureTls(boolean trustAllCertificates, boolean disableHostnameVerifier) throws Exception {
+        if (trustAllCertificates) {
+            log.warn("TLS certificate verification is DISABLED (validator.trust-all-certificates). "
+                    + "This is insecure and must not be used in production.");
+            TrustManager[] trustAllCerts = new TrustManager[] {
+                new X509TrustManager() {
+                    @Override
+                    public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] certs, String authType) {
+                        // Trusts every client
+                    }
+
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] certs, String authType) {
+                        // Trusts every server
+                    }
+                }
+            };
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, trustAllCerts, new java.security.SecureRandom());
+            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
         }
-        return "true".equalsIgnoreCase(value) || "1".equals(value);
-    }
-
-    /**
-     * Configures SSL to trust all certificates and bypass hostname verification.
-     * This allows the application to connect to servers with untrusted or self-signed certificates.
-     * WARNING: This approach is insecure for production use.
-     */
-    private static void configureTrustAllSSL() throws Exception {
-        TrustManager[] trustAllCerts = new TrustManager[] {
-            new X509TrustManager() {
-                @Override
-                public X509Certificate[] getAcceptedIssuers() {
-                    return null;
-                }
-
-                @Override
-                public void checkClientTrusted(X509Certificate[] certs, String authType) {
-                    // Do nothing - trust all clients
-                }
-
-                @Override
-                public void checkServerTrusted(X509Certificate[] certs, String authType) {
-                    // Do nothing - trust all servers
-                }
-            }
-        };
-
-        SSLContext sc = SSLContext.getInstance("SSL");
-        sc.init(null, trustAllCerts, new java.security.SecureRandom());
-        HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-        HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+        if (disableHostnameVerifier) {
+            log.warn("TLS host name verification is DISABLED (validator.disable-hostname-verifier). "
+                    + "This is insecure and must not be used in production.");
+            HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+        }
     }
 
     static void main(String[] args) throws Exception {
         FhirValidatorApplication.redirectStdStreamsToLog(true);
-        if (isTrustAllSslEnabled()) {
-            log.warn(
-                    "TLS certificate verification is DISABLED (validator.trust-all-ssl). This is insecure and must not be used in production.");
-            configureTrustAllSSL();
-        }
         SpringApplication.run(FhirValidatorApplication.class, args);
     }
 

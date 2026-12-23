@@ -35,6 +35,8 @@ validator:
   # bundleParallelism: 1                                             # Most engines per $validate-bundle. Default: the pool size
   # queueSize: 8                                                     # Requests that may wait for an engine. Default: 8 per engine
   # acquireTimeout: 10s                                              # Longest wait for a free engine, then 503. Default: 30s
+  # trust-all-certificates: false                                     # INSECURE: accept any HTTPS certificate. Default: false
+  # disable-hostname-verifier: false                                  # INSECURE: skip the HTTPS host name check. Default: false
 
 # OpenTelemetry (OpenTelemetry Spring Boot starter).
 # Metrics and logs are exported; traces are off until traces.exporter is set to otlp.

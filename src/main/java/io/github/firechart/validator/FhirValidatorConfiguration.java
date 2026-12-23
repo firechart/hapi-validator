@@ -98,4 +98,17 @@ public class FhirValidatorConfiguration {
      * engine loads the packages itself: slower to start, about as much memory per engine as the first.
      */
     Boolean cloneEngines = true;
+
+    /**
+     * Whether any server certificate is accepted in HTTPS connections (package registries,
+     * terminology server). Insecure: only for testing against servers with self-signed
+     * certificates. Default: false.
+     */
+    Boolean trustAllCertificates = false;
+
+    /**
+     * Whether the host name of an HTTPS server is not checked against its certificate. Insecure:
+     * only for testing. Default: false.
+     */
+    Boolean disableHostnameVerifier = false;
 }
