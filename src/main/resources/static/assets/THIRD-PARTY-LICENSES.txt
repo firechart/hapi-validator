@@ -210,7 +210,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-@codemirror/view 6.44.3 (MIT)
+@codemirror/view 6.44.4 (MIT)
 ==============================================================================
 
 MIT License
@@ -366,7 +366,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-basecoat-css 1.4.8 (MIT)
+basecoat-css 1.5.2 (MIT)
 ==============================================================================
 
 MIT License
