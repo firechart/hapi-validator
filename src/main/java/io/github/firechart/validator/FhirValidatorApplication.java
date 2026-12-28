@@ -211,7 +211,7 @@ public class FhirValidatorApplication {
         // real request builds its own InstanceValidatorParameters in FhirValidator.configure(),
         // so per-request values (terminology, level, profiles) are never read from here.
         var validatorParameters = new InstanceValidatorParameters();
-        validatorParameters.setAllowExampleUrls(true);
+        validatorParameters.setAllowExampleUrls(!Boolean.FALSE.equals(configuration.allowExampleUrls));
         validatorParameters.setUnknownCodeSystemsCauseErrors(
                 Boolean.TRUE.equals(configuration.unknownCodeSystemsCauseErrors));
 

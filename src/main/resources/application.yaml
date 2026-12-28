@@ -29,6 +29,7 @@ validator:
   # language: de                                                     # Language of messages and display names. Default: en
   # sct: us                                                          # SNOMED CT edition: code or alias (intl, us, ...). Default: intl
   # unknown-codesystems-cause-errors: true                           # Unknown code system is an error. Default: false (a warning)
+  # allow-example-urls: false                                        # Accept example URLs (example.org, ...). Default: true; false: they are errors
   # strip-narrative: false                                           # Leave the narrative out of the validation. Default: true
   # poolSize: 4                                                      # Validation engines. Default: number of CPU cores
   # cloneEngines: false                                              # Engines 2..N are copies of the first one. Default: true

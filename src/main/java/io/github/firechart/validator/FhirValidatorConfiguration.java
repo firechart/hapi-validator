@@ -63,6 +63,12 @@ public class FhirValidatorConfiguration {
      */
     Boolean unknownCodeSystemsCauseErrors = false;
 
+    /**
+     * Whether example URLs (example.org, acme.com, ...) are accepted in a resource. When false, they
+     * are errors, as in the HL7 validator by default. Default: true.
+     */
+    Boolean allowExampleUrls = true;
+
     public String getSv() {
         if (sv == null || sv.isBlank()) return "4.0.1";
         return sv;
